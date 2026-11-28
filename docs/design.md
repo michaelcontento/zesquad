@@ -316,20 +316,28 @@ can't have webhooks, so it's a server channel or one of its threads (`?thread_id
 A hello is a line of text. A join waits for the character's first Armory fetch
 (`characters.announce_join`, posted by the sync after each round, or straight away when another
 squad already had the character fetched), so it can be an embed: "Name joined", "Level 26 Night
-Elf Rogue", the guild, the avatar and the full-body render, and a welcome in the footer. A
-character the Armory doesn't know, or whose fetch still fails after 15 minutes, gets the line of
-text instead, with the welcome in Discord's small print (`-# `); so does every join when Armory
+Elf Rogue", the guild, the character in the corner, and a welcome in the footer. A character
+the Armory doesn't know, or whose fetch still fails after 15 minutes, gets the line of text
+instead, with the welcome in Discord's small print (`-# `); so does every join when Armory
 lookups are off.
 
 A level-up is an embed: the squad on top, "Name reached level N", the class colour down the
-side, the avatar, and side by side the gear (uncommon or better) the character never wore
-before and the talent points spent since the last fetch. Milestones (10, 20, … 60) add the
-full-body render. "Never wore before" means its item id isn't in any equipment snapshot (see
-Armory snapshots), so swapping back into an old set isn't news. At the cap there's no level to
-announce, so only rare or better gear never worn before gets a post ("Name has new gear", with
-the render); a healing set put on for the evening doesn't. With no equipment snapshot yet,
-nothing counts as new. Picture URLs get `?v=<fetch time>`: Blizzard keeps a character's render
-at one URL, and Discord would show the copy it cached at an earlier level.
+side, the character in the corner, and side by side the gear (uncommon or better) the
+character never wore before and the talent points spent since the last fetch. "Never wore
+before" means its item id isn't in any equipment snapshot (see Armory snapshots), so swapping
+back into an old set isn't news. At the cap there's no level to announce, so only rare or
+better gear never worn before gets a post ("Name has new gear"); a healing set put on for the
+evening doesn't. With no equipment snapshot yet, nothing counts as new.
+
+The corner picture is the character's full-body render, cropped. Blizzard's render is a
+1600×1200 PNG with the character small in the middle, so in Discord's 80px corner it would be
+about 30px tall. zesquad downloads it (only from Blizzard's render host, at most 4 MB),
+cuts off the transparent space around the character (`zesquad_core::render`, about 40 ms) and
+uploads the result with the message (multipart, `attachment://render.png`), so Discord keeps its
+own copy. zesquad's own address is behind a login, so Discord couldn't fetch the picture from
+there. When the render can't be had, the corner shows the avatar instead, its URL with
+`?v=<fetch time>`: Blizzard keeps a character's pictures at one URL, and Discord would show the
+copy it cached earlier. Cards have no big picture: with one they took up most of the screen.
 
 Each card ends with a line of flavour in the footer: a welcome for a join; for a level-up a
 line for the milestone (10, 20, … 60, some per class, like a hunter's pet at 10) or else one for

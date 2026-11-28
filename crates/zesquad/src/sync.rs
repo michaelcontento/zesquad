@@ -106,11 +106,13 @@ impl Syncer {
             let link = self.discord.squad_link(&squad.squad_id);
             let profile = db::armory_profile(&self.db, join.region, &join.char_key).await?;
             let message = if profile.level.is_some() {
+                let render = self.discord.render(profile.render_url.as_deref()).await;
                 discord::joined_card(&discord::Post {
                     character: &squad.character,
                     squad_name: &squad.squad_name,
                     link: link.as_deref(),
                     profile: &profile,
+                    render: render.as_deref(),
                     version: now,
                 })
             } else {
@@ -161,8 +163,13 @@ impl Syncer {
         news: &discord::News,
         profile: &Profile,
     ) -> anyhow::Result<()> {
+        let squads = db::discord_squads_with(&self.db, region, key).await?;
+        if squads.is_empty() {
+            return Ok(());
+        }
         let version = db::now();
-        for squad in db::discord_squads_with(&self.db, region, key).await? {
+        let render = self.discord.render(profile.render_url.as_deref()).await;
+        for squad in squads {
             let link = self.discord.squad_link(&squad.squad_id);
             let message = discord::message(
                 news,
@@ -171,6 +178,7 @@ impl Syncer {
                     squad_name: &squad.squad_name,
                     link: link.as_deref(),
                     profile,
+                    render: render.as_deref(),
                     version,
                 },
             );

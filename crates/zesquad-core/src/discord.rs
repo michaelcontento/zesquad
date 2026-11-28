@@ -249,18 +249,24 @@ pub fn news<S: BuildHasher>(
     None
 }
 
-/// A message to post: text, and optionally an embed (Discord's card with a coloured edge).
+/// A message to post: text, and optionally an embed (Discord's card with a coloured edge) and
+/// a picture uploaded with it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Message {
     pub content: String,
     pub embed: Option<Embed>,
+    /// A PNG sent along as [`PICTURE`], which the embed shows in its corner.
+    pub picture: Option<Vec<u8>>,
 }
+
+/// The file name a message's picture is uploaded as.
+pub const PICTURE: &str = "render.png";
 
 impl From<String> for Message {
     fn from(content: String) -> Self {
         Self {
             content,
-            embed: None,
+            ..Self::default()
         }
     }
 }
@@ -275,10 +281,8 @@ pub struct Embed {
     /// Markdown under the title.
     pub description: String,
     pub colour: Option<u32>,
-    /// The small picture at the top right.
+    /// The small picture at the top right (at most 80px).
     pub thumbnail: Option<String>,
-    /// The big picture under the text.
-    pub image: Option<String>,
     /// Name and Markdown value, shown side by side.
     pub fields: Vec<(String, String)>,
     /// Small print at the bottom: the flavour.
@@ -311,9 +315,6 @@ impl Message {
             if let Some(url) = &e.thumbnail {
                 embed["thumbnail"] = json!({ "url": url });
             }
-            if let Some(url) = &e.image {
-                embed["image"] = json!({ "url": url });
-            }
             if !e.fields.is_empty() {
                 embed["fields"] = e
                     .fields
@@ -322,6 +323,9 @@ impl Message {
                     .collect();
             }
             body["embeds"] = json!([embed]);
+        }
+        if self.picture.is_some() {
+            body["attachments"] = json!([{ "id": 0, "filename": PICTURE }]);
         }
         body
     }
@@ -333,24 +337,41 @@ pub struct Post<'a> {
     pub character: &'a str,
     pub squad_name: &'a str,
     pub link: Option<&'a str>,
-    /// The character as just fetched, for its pictures and class.
+    /// The character as just fetched, for its avatar and class.
     pub profile: &'a Profile,
-    /// When it was fetched (Unix seconds). Added to picture URLs: Blizzard keeps a character's
-    /// render at the same URL, and Discord would show the copy it cached at an earlier level.
+    /// Its render cropped to the character (see [`crate::render::crop`]), uploaded with the
+    /// message and shown in the corner. Without one the corner shows the avatar.
+    pub render: Option<&'a [u8]>,
+    /// When it was fetched (Unix seconds), added to the avatar's URL: Blizzard keeps a
+    /// character's pictures at the same URL, and Discord would show the copy it cached earlier.
     pub version: i64,
+}
+
+impl Post<'_> {
+    /// The corner picture: the cropped render, or else the avatar.
+    fn thumbnail(&self) -> Option<String> {
+        if self.render.is_some() {
+            Some(format!("attachment://{PICTURE}"))
+        } else {
+            versioned(self.profile.avatar_url.as_deref(), self.version)
+        }
+    }
+
+    fn picture(&self) -> Option<Vec<u8>> {
+        self.render.map(<[u8]>::to_vec)
+    }
 }
 
 /// How many new items a post lists before "and N more".
 const GEAR_SHOWN: usize = 3;
 
-/// A card for the news: the squad on top, what happened as the title, the character's avatar,
-/// new gear and talent points side by side, and a line of flavour at the bottom. A milestone
-/// level or new gear at the cap gets the full-body render as well.
+/// A card for the news: the squad on top, what happened as the title, the character in the
+/// corner, new gear and talent points side by side, and a line of flavour at the bottom.
 #[must_use]
 pub fn message(news: &News, post: &Post) -> Message {
     let profile = post.profile;
     let class = profile.class.as_deref();
-    let (title, gear, talents, render, footer) = match news {
+    let (title, gear, talents, footer) = match news {
         News::Levelled {
             level,
             gear,
@@ -359,7 +380,6 @@ pub fn message(news: &News, post: &Post) -> Message {
             format!("{} reached level {level}", post.character),
             gear.as_slice(),
             talents.as_slice(),
-            level % 10 == 0,
             level_flavour(post.character, *level, class),
         ),
         News::Geared { gear } => {
@@ -374,7 +394,6 @@ pub fn message(news: &News, post: &Post) -> Message {
                 format!("{} has new gear", post.character),
                 gear.as_slice(),
                 &[][..],
-                true,
                 pick(GEARED, &seed),
             )
         }
@@ -402,18 +421,16 @@ pub fn message(news: &News, post: &Post) -> Message {
             title,
             description: String::new(),
             colour: class.and_then(class_colour),
-            thumbnail: versioned(profile.avatar_url.as_deref(), post.version),
-            image: render
-                .then(|| versioned(profile.render_url.as_deref(), post.version))
-                .flatten(),
+            thumbnail: post.thumbnail(),
             fields,
             footer: footer.to_owned(),
         }),
+        picture: post.picture(),
     }
 }
 
 /// A card for a character joining, posted after its first Armory fetch: who it is ("Level 26
-/// Night Elf Rogue", its guild), its avatar and full-body render, and a welcome at the bottom.
+/// Night Elf Rogue", its guild), the character in the corner, and a welcome at the bottom.
 /// [`joined`] is the text for one the Armory doesn't know.
 #[must_use]
 pub fn joined_card(post: &Post) -> Message {
@@ -439,11 +456,11 @@ pub fn joined_card(post: &Post) -> Message {
             title: format!("{} joined", post.character),
             description: description.trim().to_owned(),
             colour: profile.class.as_deref().and_then(class_colour),
-            thumbnail: versioned(profile.avatar_url.as_deref(), post.version),
-            image: versioned(profile.render_url.as_deref(), post.version),
+            thumbnail: post.thumbnail(),
             fields: Vec::new(),
             footer: pick(JOINED, &[post.character]).to_owned(),
         }),
+        picture: post.picture(),
     }
 }
 
@@ -901,9 +918,12 @@ mod tests {
             squad_name: "Thursday *raiders*",
             link,
             profile,
+            render: None,
             version: 1_764_300_000,
         }
     }
+
+    const RENDER: &[u8] = b"cropped png";
 
     #[test]
     fn text_messages() {
@@ -950,8 +970,8 @@ mod tests {
             embed["thumbnail"]["url"],
             "https://render.example/1-avatar.jpg?v=1764300000"
         );
-        // The big render is for milestones.
-        assert_eq!(embed.get("image"), None);
+        // Without a render, the avatar is in the corner and nothing is uploaded.
+        assert_eq!(body.get("attachments"), None);
         assert_eq!(
             embed["fields"],
             json!([
@@ -968,32 +988,46 @@ mod tests {
             level_flavour("Aldric Thornwood", 27, Some("Rogue"))
         );
 
+        // With the cropped render, it goes in the corner instead, uploaded with the message.
         let news = News::Levelled {
             level: 30,
             gear: vec![],
             talents: vec![],
         };
-        let embed = &message(&news, &post(&after, None)).json()["embeds"][0];
-        assert_eq!(
-            embed["image"]["url"],
-            "https://render.example/1-main-raw.png?v=1764300000"
+        let message = message(
+            &news,
+            &Post {
+                render: Some(RENDER),
+                ..post(&after, None)
+            },
         );
+        assert_eq!(message.picture.as_deref(), Some(RENDER));
+        let body = message.json();
+        let embed = &body["embeds"][0];
+        assert_eq!(embed["thumbnail"]["url"], "attachment://render.png");
+        assert_eq!(
+            body["attachments"],
+            json!([{ "id": 0, "filename": "render.png" }])
+        );
+        // No big picture, even at a milestone: the card stays small.
+        assert_eq!(embed.get("image"), None);
         assert_eq!(embed.get("fields"), None);
         assert_eq!(embed["author"].get("url"), None);
     }
 
     #[test]
-    fn new_gear_at_the_cap_is_a_card_with_the_render() {
+    fn new_gear_at_the_cap_is_a_card() {
         let after = profile(60, vec![], &[]);
         let news = News::Geared {
             gear: vec![item(4, "Raid Gloves", "Hands", "epic")],
         };
-        let embed = &message(&news, &post(&after, None)).json()["embeds"][0];
+        let post = Post {
+            render: Some(RENDER),
+            ..post(&after, None)
+        };
+        let embed = &message(&news, &post).json()["embeds"][0];
         assert_eq!(embed["title"], "Aldric Thornwood has new gear");
-        assert_eq!(
-            embed["image"]["url"],
-            "https://render.example/1-main-raw.png?v=1764300000"
-        );
+        assert_eq!(embed["thumbnail"]["url"], "attachment://render.png");
         assert_eq!(embed["fields"][0]["value"], "🟪 Raid Gloves · Hands");
         assert!(GEARED.contains(&embed["footer"]["text"].as_str().unwrap()));
     }
@@ -1003,17 +1037,20 @@ mod tests {
         let mut joined = profile(26, vec![], &[]);
         joined.race = Some("Night Elf".into());
         joined.guild = Some("Order of the <Lantern>".into());
-        let embed = &joined_card(&post(&joined, None)).json()["embeds"][0];
+        let with_render = Post {
+            render: Some(RENDER),
+            ..post(&joined, None)
+        };
+        let message = joined_card(&with_render);
+        assert_eq!(message.picture.as_deref(), Some(RENDER));
+        let embed = &message.json()["embeds"][0];
         assert_eq!(embed["title"], "Aldric Thornwood joined");
         assert_eq!(
             embed["description"],
             "Level 26 Night Elf Rogue\n\\<Order of the \\<Lantern\\>\\>"
         );
         assert_eq!(embed["color"], 0x00ff_f468);
-        assert_eq!(
-            embed["image"]["url"],
-            "https://render.example/1-main-raw.png?v=1764300000"
-        );
+        assert_eq!(embed["thumbnail"]["url"], "attachment://render.png");
         assert!(JOINED.contains(&embed["footer"]["text"].as_str().unwrap()));
         // Knowing nothing, it still says who joined.
         let embed = &joined_card(&post(&Profile::default(), None)).json()["embeds"][0];

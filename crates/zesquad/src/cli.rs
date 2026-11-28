@@ -110,6 +110,7 @@ impl ServeArgs {
             api_url: reqwest::Url::parse(&self.discord_api_url)
                 .context("ZESQUAD_DISCORD_API_URL")?,
             public_url,
+            render_url: reqwest::Url::parse(zesquad_core::render::HOST)?,
         })
     }
 

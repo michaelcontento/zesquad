@@ -393,7 +393,7 @@ mod tests {
         let p = Profile::from_documents(&full());
         assert_eq!(
             p.avatar_url.as_deref(),
-            Some("https://render.example/forever-eu/character/1-avatar.jpg")
+            Some("https://render.worldofwarcraft.com/forever-eu/character/1-avatar.jpg")
         );
         assert_eq!(
             p.talents,
@@ -416,7 +416,7 @@ mod tests {
         );
         assert_eq!(
             p.render_url.as_deref(),
-            Some("https://render.example/forever-eu/character/1-main-raw.png")
+            Some("https://render.worldofwarcraft.com/forever-eu/character/1-main-raw.png")
         );
         assert_eq!(p.gear.len(), 2);
         assert_eq!(p.gear[1].id, Some(2));

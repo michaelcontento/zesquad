@@ -17,6 +17,7 @@ pub mod recent;
 pub mod redirect;
 pub mod refresh;
 pub mod region;
+pub mod render;
 pub mod retry;
 pub mod roster;
 pub mod sales;

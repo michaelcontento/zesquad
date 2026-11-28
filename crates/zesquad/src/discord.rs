@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use reqwest::Url;
-use zesquad_core::discord::{Message, Webhook};
+use zesquad_core::discord::{self as news, Message, Webhook};
+use zesquad_core::render;
 
 use crate::web::squad_path;
 
@@ -19,6 +20,9 @@ pub struct Config {
     pub api_url: Url,
     /// Where zesquad is reached, for links to squads in messages; `None` leaves them out.
     pub public_url: Option<Url>,
+    /// Where Blizzard's character renders are downloaded from ([`render::HOST`]); only tests
+    /// change it.
+    pub render_url: Url,
 }
 
 pub struct Discord {
@@ -66,16 +70,61 @@ impl Discord {
         body["username"] = "zesquad".into();
         // No @everyone, @here, role or user pings, whatever a name says.
         body["allowed_mentions"] = serde_json::json!({ "parse": [] });
-        let response = self
-            .http
-            .post(url)
-            .json(&body)
+        let request = self.http.post(url);
+        let request = match &message.picture {
+            None => request.json(&body),
+            // A picture goes along as a file, with the JSON beside it.
+            Some(png) => request.multipart(
+                reqwest::multipart::Form::new()
+                    .text("payload_json", body.to_string())
+                    .part(
+                        "files[0]",
+                        reqwest::multipart::Part::bytes(png.clone())
+                            .file_name(news::PICTURE)
+                            .mime_str("image/png")?,
+                    ),
+            ),
+        };
+        let response = request
             .send()
             .await
             .with_context(|| format!("posting to Discord {hook}"))?;
         let status = response.status();
         anyhow::ensure!(status.is_success(), "Discord {hook} answered {status}");
         Ok(())
+    }
+
+    /// A character's render (`profile.render_url`) cropped to the character, for the corner of
+    /// a card. Nothing when there's no render, it isn't on Blizzard's render host, or it can't
+    /// be fetched or cropped; the card shows the avatar then.
+    pub async fn render(&self, url: Option<&str>) -> Option<Vec<u8>> {
+        let path = render::path(url?)?;
+        let url = self.config.render_url.join(path).ok()?;
+        let png = match self.download(url).await {
+            Ok(png) => png,
+            Err(e) => {
+                tracing::info!("character render: {e:#}");
+                return None;
+            }
+        };
+        tokio::task::spawn_blocking(move || render::crop(&png))
+            .await
+            .ok()
+            .flatten()
+    }
+
+    async fn download(&self, url: Url) -> anyhow::Result<Vec<u8>> {
+        let mut response = self.http.get(url).send().await?.error_for_status()?;
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await? {
+            body.extend_from_slice(&chunk);
+            anyhow::ensure!(
+                body.len() <= render::MAX_BYTES,
+                "over {} bytes",
+                render::MAX_BYTES
+            );
+        }
+        Ok(body)
     }
 
     /// Posts in the background, logging a failure.

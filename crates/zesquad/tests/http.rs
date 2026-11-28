@@ -47,6 +47,10 @@ struct Fake {
     talents: Arc<AtomicU64>,
     /// Messages posted to the fake Discord: the webhook path (with query) and the JSON body.
     discord: Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>,
+    /// The picture uploaded with each of those messages, if any.
+    discord_pictures: Arc<std::sync::Mutex<Vec<Option<Vec<u8>>>>>,
+    /// Character renders answer 404.
+    renders_down: Arc<AtomicBool>,
     /// Guild and roster requests.
     guild_lookups: Arc<AtomicUsize>,
     /// Item lookups, as `namespace/id`.
@@ -70,13 +74,35 @@ fn authorised(headers: &HeaderMap) -> bool {
 /// A webhook id the fake Discord says is gone (404), like a deleted webhook.
 const DELETED_WEBHOOK: &str = "404404404404404404";
 
-/// Discord's webhook endpoint: takes JSON messages, except on the deleted webhook.
+/// Discord's webhook endpoint: takes JSON messages, or a picture and the JSON as multipart
+/// form data, except on the deleted webhook.
 async fn fake_discord(
     State(fake): State<Fake>,
     Path((id, token)): Path<(String, String)>,
     axum::extract::RawQuery(query): axum::extract::RawQuery,
-    axum::Json(body): axum::Json<serde_json::Value>,
+    headers: HeaderMap,
+    raw: axum::body::Bytes,
 ) -> Response {
+    let content_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    let (body, picture) = match content_type.split_once("boundary=") {
+        Some((_, boundary)) => {
+            let parts = multipart(&raw, boundary);
+            let json = &parts
+                .iter()
+                .find(|(name, _)| name == "payload_json")
+                .unwrap()
+                .1;
+            let file = parts.iter().find(|(name, _)| name == "files[0]");
+            (
+                serde_json::from_slice(json).unwrap(),
+                file.map(|(_, bytes)| bytes.clone()),
+            )
+        }
+        None => (serde_json::from_slice(&raw).unwrap(), None),
+    };
     if id == DELETED_WEBHOOK {
         return (
             StatusCode::NOT_FOUND,
@@ -85,8 +111,51 @@ async fn fake_discord(
             .into_response();
     }
     let path = format!("/api/webhooks/{id}/{token}?{}", query.unwrap_or_default());
+    fake.discord_pictures.lock().unwrap().push(picture);
     fake.discord.lock().unwrap().push((path, body));
     axum::Json(serde_json::json!({ "id": "1" })).into_response()
+}
+
+/// The parts of a multipart form, by name: enough of RFC 7578 for what reqwest sends.
+fn multipart(body: &[u8], boundary: &str) -> Vec<(String, Vec<u8>)> {
+    let delimiter = format!("--{boundary}");
+    let mut parts = Vec::new();
+    let mut rest = body;
+    while let Some(start) = find(rest, delimiter.as_bytes()) {
+        rest = &rest[start + delimiter.len()..];
+        let Some(end) = find(rest, delimiter.as_bytes()) else {
+            break;
+        };
+        let part = &rest[..end];
+        let head_end = find(part, b"\r\n\r\n").unwrap();
+        let head = String::from_utf8_lossy(&part[..head_end]);
+        let name = head
+            .split("name=\"")
+            .nth(1)
+            .and_then(|s| s.split('"').next())
+            .unwrap()
+            .to_owned();
+        let content = &part[head_end + 4..part.len() - 2];
+        parts.push((name, content.to_vec()));
+    }
+    parts
+}
+
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+/// Blizzard's render host: the fixture render for the known character.
+async fn fake_render(State(fake): State<Fake>, Path(file): Path<String>) -> Response {
+    if fake.renders_down.load(Ordering::SeqCst) || file != "1-main-raw.png" {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let render = std::fs::read(format!(
+        "{}/../zesquad-core/fixtures/render.png",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    ([(header::CONTENT_TYPE, "image/png")], render).into_response()
 }
 
 impl Fake {
@@ -106,10 +175,25 @@ impl Fake {
             .collect()
     }
 
+    /// The picture uploaded with the `n`th message posted to Discord.
+    fn discord_picture(&self, n: usize) -> Option<Vec<u8>> {
+        self.discord_pictures.lock().unwrap()[n].clone()
+    }
+
     /// The card of the `n`th message posted to Discord.
     fn discord_embed(&self, n: usize) -> serde_json::Value {
         self.discord.lock().unwrap()[n].1["embeds"][0].clone()
     }
+}
+
+/// The fixture render, cropped as zesquad sends it.
+fn cropped_render() -> Vec<u8> {
+    let render = std::fs::read(format!(
+        "{}/../zesquad-core/fixtures/render.png",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    zesquad_core::render::crop(&render).unwrap()
 }
 
 /// An item as the equipment endpoint lists it.
@@ -513,6 +597,7 @@ async fn start_fake() -> (String, Fake) {
         .route("/data/wow/media/item/{id}", get(fake_item_media))
         .route("/bucket/{*path}", put(fake_archive))
         .route("/api/webhooks/{id}/{token}", post(fake_discord))
+        .route("/forever-eu/character/{file}", get(fake_render))
         .with_state(fake.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -636,6 +721,7 @@ async fn app_tweaked(
         discord: zesquad::discord::Config {
             api_url: reqwest::Url::parse(&fake_url).unwrap(),
             public_url: Some(reqwest::Url::parse(PUBLIC_URL).unwrap()),
+            render_url: reqwest::Url::parse(&fake_url).unwrap(),
         },
         limits: zesquad::limits::Limits::default(),
         trust_proxy: zesquad::limits::TrustProxy::None,
@@ -1113,7 +1199,7 @@ async fn added_characters_get_their_armory_details() {
         "&lt;Order of the Lantern&gt;</a> · item level 14 · Combat 17 / Assassination 5",
         "Red Defias Mask",
         "Skinning 158/225",
-        "https://render.example/forever-eu/character/1-avatar.jpg",
+        "https://render.worldofwarcraft.com/forever-eu/character/1-avatar.jpg",
         "class-rogue",
         "href=\"https://worldofwarcraft.blizzard.com/en-gb/forever/eu/armory/character/aldric-thornwood\"",
         ">Raid<",
@@ -1308,12 +1394,10 @@ async fn a_squad_posts_joins_and_level_ups_to_discord() {
         card["description"],
         "Level 26 Night Elf Rogue\n\\<Order of the Lantern\\>"
     );
-    assert!(
-        card["image"]["url"]
-            .as_str()
-            .unwrap()
-            .contains("1-main-raw.png?v=")
-    );
+    // In the corner, the render cropped to the character, uploaded with the message.
+    assert_eq!(card["thumbnail"]["url"], "attachment://render.png");
+    assert_eq!(card.get("image"), None, "{card}");
+    assert_eq!(app.fake.discord_picture(1), Some(cropped_render()));
     // Going up a level with new gear and a talent point is a card.
     app.fake.level.store(27, Ordering::SeqCst);
     app.fake.gear.lock().unwrap().push(equipped(
@@ -1323,6 +1407,7 @@ async fn a_squad_posts_joins_and_level_ups_to_discord() {
         "rare",
     ));
     app.fake.talents.store(1, Ordering::SeqCst);
+    app.fake.renders_down.store(true, Ordering::SeqCst);
     let member = member_id(&page, 0);
     app.post(&format!("{squad}/characters/{member}/refresh"), &[])
         .await;
@@ -1332,14 +1417,15 @@ async fn a_squad_posts_joins_and_level_ups_to_discord() {
     assert_eq!(card["author"]["name"], "Thursday raiders");
     assert_eq!(card["author"]["url"], format!("{PUBLIC_URL}/s/{id}"));
     assert_eq!(card["color"], 0x00ff_f468, "a rogue's yellow");
-    // The avatar, with the fetch time so Discord doesn't show one it cached earlier.
+    // Without the render, the avatar, with the fetch time so Discord doesn't show one it
+    // cached earlier.
     let avatar = card["thumbnail"]["url"].as_str().unwrap();
     assert!(
-        avatar.starts_with("https://render.example/forever-eu/character/1-avatar.jpg?v="),
+        avatar
+            .starts_with("https://render.worldofwarcraft.com/forever-eu/character/1-avatar.jpg?v="),
         "{card}"
     );
-    // Not a milestone, so no big render.
-    assert_eq!(card.get("image"), None, "{card}");
+    assert_eq!(app.fake.discord_picture(2), None);
     assert_eq!(
         card["fields"][0]["value"],
         "🟦 Gloves of the Quiet Lantern · Hands"
@@ -1464,7 +1550,6 @@ async fn at_max_level_only_new_good_gear_is_posted() {
     let member = member_id(&page, 0);
     app.discord_messages(2).await;
 
-    // Reaching the cap is a milestone: the card shows the whole character.
     app.fake.level.store(60, Ordering::SeqCst);
     app.post(&format!("{squad}/characters/{member}/refresh"), &[])
         .await;
@@ -1472,16 +1557,9 @@ async fn at_max_level_only_new_good_gear_is_posted() {
         app.discord_messages(3).await[2],
         "Aldric Thornwood reached level 60"
     );
-    let render = app.fake.discord_embed(2)["image"]["url"].clone();
-    assert!(
-        render
-            .as_str()
-            .unwrap()
-            .starts_with("https://render.example/forever-eu/character/1-main-raw.png?v="),
-        "{render}"
-    );
+    assert_eq!(app.fake.discord_picture(2), Some(cropped_render()));
 
-    // A new epic is news, with the render to show it off.
+    // A new epic is news.
     let helm = equipped(9100, "Helm of the Lantern Watch", "Head", "epic");
     app.fake.gear.lock().unwrap().push(helm.clone());
     app.post(&format!("{squad}/characters/{member}/refresh"), &[])
@@ -1495,7 +1573,8 @@ async fn at_max_level_only_new_good_gear_is_posted() {
         card["fields"][0]["value"],
         "🟪 Helm of the Lantern Watch · Head"
     );
-    assert!(card.get("image").is_some(), "{card}");
+    assert_eq!(card["thumbnail"]["url"], "attachment://render.png");
+    assert_eq!(app.fake.discord_picture(3), Some(cropped_render()));
 
     // Taking it off for another set and putting it back on isn't, and neither is a green.
     app.fake.gear.lock().unwrap().clear();
