@@ -272,6 +272,8 @@ pub struct Embed {
     pub author: String,
     pub author_url: Option<String>,
     pub title: String,
+    /// Markdown under the title.
+    pub description: String,
     pub colour: Option<u32>,
     /// The small picture at the top right.
     pub thumbnail: Option<String>,
@@ -299,6 +301,9 @@ impl Message {
             });
             if let Some(url) = &e.author_url {
                 embed["author"]["url"] = url.clone().into();
+            }
+            if !e.description.is_empty() {
+                embed["description"] = e.description.clone().into();
             }
             if let Some(colour) = e.colour {
                 embed["color"] = colour.into();
@@ -395,6 +400,7 @@ pub fn message(news: &News, post: &Post) -> Message {
             author: post.squad_name.to_owned(),
             author_url: post.link.map(str::to_owned),
             title,
+            description: String::new(),
             colour: class.and_then(class_colour),
             thumbnail: versioned(profile.avatar_url.as_deref(), post.version),
             image: render
@@ -402,6 +408,41 @@ pub fn message(news: &News, post: &Post) -> Message {
                 .flatten(),
             fields,
             footer: footer.to_owned(),
+        }),
+    }
+}
+
+/// A card for a character joining, posted after its first Armory fetch: who it is ("Level 26
+/// Night Elf Rogue", its guild), its avatar and full-body render, and a welcome at the bottom.
+/// [`joined`] is the text for one the Armory doesn't know.
+#[must_use]
+pub fn joined_card(post: &Post) -> Message {
+    let profile = post.profile;
+    let who: Vec<String> = [
+        profile.level.map(|l| format!("Level {l}")),
+        profile.race.clone(),
+        profile.class.clone(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let mut lines = vec![escape(&who.join(" "))];
+    if let Some(guild) = &profile.guild {
+        lines.push(format!("\\<{}\\>", escape(guild)));
+    }
+    let description = lines.join("\n");
+    Message {
+        content: String::new(),
+        embed: Some(Embed {
+            author: post.squad_name.to_owned(),
+            author_url: post.link.map(str::to_owned),
+            title: format!("{} joined", post.character),
+            description: description.trim().to_owned(),
+            colour: profile.class.as_deref().and_then(class_colour),
+            thumbnail: versioned(profile.avatar_url.as_deref(), post.version),
+            image: versioned(profile.render_url.as_deref(), post.version),
+            fields: Vec::new(),
+            footer: pick(JOINED, &[post.character]).to_owned(),
         }),
     }
 }
@@ -955,6 +996,30 @@ mod tests {
         );
         assert_eq!(embed["fields"][0]["value"], "🟪 Raid Gloves · Hands");
         assert!(GEARED.contains(&embed["footer"]["text"].as_str().unwrap()));
+    }
+
+    #[test]
+    fn a_join_is_a_card() {
+        let mut joined = profile(26, vec![], &[]);
+        joined.race = Some("Night Elf".into());
+        joined.guild = Some("Order of the <Lantern>".into());
+        let embed = &joined_card(&post(&joined, None)).json()["embeds"][0];
+        assert_eq!(embed["title"], "Aldric Thornwood joined");
+        assert_eq!(
+            embed["description"],
+            "Level 26 Night Elf Rogue\n\\<Order of the \\<Lantern\\>\\>"
+        );
+        assert_eq!(embed["color"], 0x00ff_f468);
+        assert_eq!(
+            embed["image"]["url"],
+            "https://render.example/1-main-raw.png?v=1764300000"
+        );
+        assert!(JOINED.contains(&embed["footer"]["text"].as_str().unwrap()));
+        // Knowing nothing, it still says who joined.
+        let embed = &joined_card(&post(&Profile::default(), None)).json()["embeds"][0];
+        assert_eq!(embed["title"], "Aldric Thornwood joined");
+        assert_eq!(embed.get("description"), None);
+        assert_eq!(embed.get("thumbnail"), None);
     }
 
     #[test]

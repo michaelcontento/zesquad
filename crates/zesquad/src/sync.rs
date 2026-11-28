@@ -9,6 +9,7 @@ use zesquad_core::Region;
 use zesquad_core::armory::{Documents, Endpoint, Profile};
 use zesquad_core::discord;
 use zesquad_core::guild::{self, Slug};
+use zesquad_core::refresh::Status;
 
 use crate::armory::{Client, Lookup};
 use crate::db::{self, Fetched};
@@ -18,6 +19,8 @@ use crate::discord::Discord;
 const TICK: Duration = Duration::from_secs(60);
 /// Guilds nobody opened for this long stop being refreshed.
 const GUILD_INTEREST: i64 = 7 * 86_400;
+/// How long a join waits for a first fetch that keeps failing before it's posted as text.
+const JOIN_PATIENCE: i64 = 15 * 60;
 /// Pause between characters. With ~6 requests each this stays far below Battle.net's
 /// 100 requests per second, and a squad of 40 still refreshes in a few seconds.
 const PAUSE: Duration = Duration::from_millis(100);
@@ -29,7 +32,7 @@ pub struct Syncer {
     /// Notified when a character or guild is added or a refresh asked for, so it's fetched
     /// right away.
     pub wake: Arc<Notify>,
-    /// Tells squads' Discord channels about level-ups and new gear.
+    /// Tells squads' Discord channels about joins, level-ups and new gear.
     pub discord: Arc<Discord>,
 }
 
@@ -39,6 +42,9 @@ impl Syncer {
         loop {
             if let Err(e) = self.refresh_due().await {
                 tracing::warn!("armory refresh failed: {e:#}");
+            }
+            if let Err(e) = self.announce_joins().await {
+                tracing::warn!("announcing joins failed: {e:#}");
             }
             if let Err(e) = self.refresh_guilds().await {
                 tracing::warn!("guild refresh failed: {e:#}");
@@ -79,6 +85,39 @@ impl Syncer {
                 self.announce(*region, key, &news, &after).await?;
             }
             tokio::time::sleep(PAUSE).await;
+        }
+        Ok(())
+    }
+
+    /// Posts the characters that joined a squad, once their first fetch is done: a card when
+    /// the Armory knows them, the line of text when it doesn't (or keeps failing).
+    async fn announce_joins(&self) -> anyhow::Result<()> {
+        let now = db::now();
+        for join in db::pending_joins(&self.db).await? {
+            let ready = match join.status {
+                Status::Found | Status::NotFound => true,
+                Status::Failed => now - join.added_at > JOIN_PATIENCE,
+                Status::Pending => false,
+            };
+            if !ready {
+                continue;
+            }
+            let squad = &join.squad;
+            let link = self.discord.squad_link(&squad.squad_id);
+            let profile = db::armory_profile(&self.db, join.region, &join.char_key).await?;
+            let message = if profile.level.is_some() {
+                discord::joined_card(&discord::Post {
+                    character: &squad.character,
+                    squad_name: &squad.squad_name,
+                    link: link.as_deref(),
+                    profile: &profile,
+                    version: now,
+                })
+            } else {
+                discord::joined(&squad.character, &squad.squad_name, link.as_deref()).into()
+            };
+            db::join_announced(&self.db, join.character_id).await?;
+            self.discord.send(join.squad.webhook, message);
         }
         Ok(())
     }

@@ -313,9 +313,16 @@ logged. Messages turn mentions off (`allowed_mentions`) and escape Markdown, so 
 ping anyone or add links, and they link the squad when `ZESQUAD_PUBLIC_URL` is set. Group DMs
 can't have webhooks, so it's a server channel or one of its threads (`?thread_id=`).
 
-A hello and a join are a line of text, with a welcome in Discord's small print (`-# `) under a
-join. A level-up is an embed: the squad on top, "Name reached level N", the class colour down
-the side, the avatar, and side by side the gear (uncommon or better) the character never wore
+A hello is a line of text. A join waits for the character's first Armory fetch
+(`characters.announce_join`, posted by the sync after each round, or straight away when another
+squad already had the character fetched), so it can be an embed: "Name joined", "Level 26 Night
+Elf Rogue", the guild, the avatar and the full-body render, and a welcome in the footer. A
+character the Armory doesn't know, or whose fetch still fails after 15 minutes, gets the line of
+text instead, with the welcome in Discord's small print (`-# `); so does every join when Armory
+lookups are off.
+
+A level-up is an embed: the squad on top, "Name reached level N", the class colour down the
+side, the avatar, and side by side the gear (uncommon or better) the character never wore
 before and the talent points spent since the last fetch. Milestones (10, 20, … 60) add the
 full-body render. "Never wore before" means its item id isn't in any equipment snapshot (see
 Armory snapshots), so swapping back into an old set isn't news. At the cap there's no level to
@@ -324,10 +331,10 @@ the render); a healing set put on for the evening doesn't. With no equipment sna
 nothing counts as new. Picture URLs get `?v=<fetch time>`: Blizzard keeps a character's render
 at one URL, and Discord would show the copy it cached at an earlier level.
 
-Each card ends with a line of flavour in the footer: for a level-up a line for the milestone
-(10, 20, … 60, some per class, like a hunter's pet at 10) or else one for the character's class
-or anyone, and one about loot for gear. The line is picked by hashing the name and level (or the
-items) rather than at random, so the same event always reads the same.
+Each card ends with a line of flavour in the footer: a welcome for a join; for a level-up a
+line for the milestone (10, 20, … 60, some per class, like a hunter's pet at 10) or else one for
+the character's class or anyone; one about loot for gear. The line is picked by hashing the
+name and level (or the items) rather than at random, so the same event always reads the same.
 
 With `ZESQUAD_PUBLIC_URL` and Battle.net credentials, people can log in with Battle.net
 (`login.rs`, authorization code flow, `scope=openid`): zesquad keeps the account id and

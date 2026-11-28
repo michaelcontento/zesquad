@@ -1301,13 +1301,19 @@ async fn a_squad_posts_joins_and_level_ups_to_discord() {
     // A character joining, then going up a level on a later refresh.
     app.add(&squad, "Aldric-Thornwood", "").await;
     let page = app.wait_for(&squad, "Level 26").await;
-    let messages = app.discord_messages(2).await;
-    assert!(
-        messages[1].starts_with("**Aldric Thornwood** joined [Thursday raiders]"),
-        "{messages:?}"
+    // The join waits for the first fetch, so it can show who joined.
+    assert_eq!(app.discord_messages(2).await[1], "Aldric Thornwood joined");
+    let card = app.fake.discord_embed(1);
+    assert_eq!(
+        card["description"],
+        "Level 26 Night Elf Rogue\n\\<Order of the Lantern\\>"
     );
-    // Each news message has a line of flavour under it, in Discord's small print.
-    assert!(messages[1].contains(").\n-# "), "{messages:?}");
+    assert!(
+        card["image"]["url"]
+            .as_str()
+            .unwrap()
+            .contains("1-main-raw.png?v=")
+    );
     // Going up a level with new gear and a talent point is a card.
     app.fake.level.store(27, Ordering::SeqCst);
     app.fake.gear.lock().unwrap().push(equipped(
@@ -1416,6 +1422,34 @@ async fn every_version_of_a_characters_documents_is_kept() {
         .await;
     assert_eq!(r.status(), StatusCode::SEE_OTHER);
     assert_eq!(count().await, expected);
+}
+
+#[tokio::test]
+async fn joins_are_posted_once_the_armory_answered() {
+    let app = app(true).await;
+    let url = format!("https://discord.com/api/webhooks/{WEBHOOK_ID}/{WEBHOOK_TOKEN}");
+    let first = app.squad("Raiders").await;
+    app.add(&first, "Aldric-Thornwood", "").await;
+    app.wait_for(&first, "Level 26").await;
+    let second = app.squad("Thursday raiders").await;
+    app.post(&format!("{second}/discord"), &[("webhook", url.as_str())])
+        .await;
+    app.discord_messages(1).await;
+
+    // A character the Armory doesn't know is the line of text.
+    app.add(&second, "Brena-Ashvale", "").await;
+    let messages = app.discord_messages(2).await;
+    assert!(
+        messages[1].starts_with("**Brena Ashvale** joined [Thursday raiders]")
+            && messages[1].contains(").\n-# "),
+        "{messages:?}"
+    );
+    // One already fetched for another squad is a card straight away.
+    app.add(&second, "Aldric-Thornwood", "").await;
+    assert_eq!(app.discord_messages(3).await[2], "Aldric Thornwood joined");
+    // Each join is posted once.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(app.fake.discord_messages().len(), 3);
 }
 
 #[tokio::test]

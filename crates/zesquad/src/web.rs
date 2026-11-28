@@ -1731,9 +1731,21 @@ async fn add_character(
         .and_then(|c| Ok((c, parse_tags(&form.tags).map_err(|e| e.to_string())?)));
     let error = match parsed {
         Ok((character, tags)) => {
-            if db::add_character(&state.db, &squad.id, squad.region, &character, &tags).await? {
+            // With Armory lookups on, the sync posts the join once it knows who it is.
+            let hook = squad.webhook();
+            let announce = hook.is_some() && state.armory_enabled;
+            if db::add_character(
+                &state.db,
+                &squad.id,
+                squad.region,
+                &character,
+                &tags,
+                announce,
+            )
+            .await?
+            {
                 state.wake.notify_one();
-                if let Some(hook) = squad.webhook() {
+                if let Some(hook) = hook.filter(|_| !announce) {
                     let link = state.discord.squad_link(&squad.id);
                     let who = format!("{} {}", character.name(), character.surname());
                     let message = zesquad_core::discord::joined(&who, &squad.name, link.as_deref());

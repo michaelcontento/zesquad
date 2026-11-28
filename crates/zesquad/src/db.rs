@@ -151,6 +151,85 @@ pub async fn discord_squads_with(
         .collect())
 }
 
+/// A character whose joining a squad is still to be posted.
+pub struct PendingJoin {
+    pub character_id: i64,
+    pub region: Region,
+    pub char_key: String,
+    /// Where its Armory fetch stands, and when the character was added.
+    pub status: Status,
+    pub added_at: i64,
+    pub squad: DiscordSquad,
+}
+
+/// Characters added to a squad with a Discord channel whose joining isn't posted yet.
+///
+/// # Errors
+///
+/// On database errors.
+pub async fn pending_joins(db: &SqlitePool) -> anyhow::Result<Vec<PendingJoin>> {
+    type Row = (
+        i64,
+        String,
+        String,
+        String,
+        i64,
+        String,
+        String,
+        String,
+        String,
+        Option<String>,
+    );
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT c.id, c.region, c.char_key, a.status, c.added_at, s.id, s.name, c.name, c.surname,
+                s.discord_webhook
+         FROM characters c
+         JOIN squads s ON s.id = c.squad_id
+         JOIN armory a ON a.region = c.region AND a.char_key = c.char_key
+         WHERE c.announce_join = 1
+         ORDER BY c.id",
+    )
+    .fetch_all(db)
+    .await?;
+    let mut joins = Vec::new();
+    for (id, region, char_key, status, added_at, squad_id, squad_name, name, surname, hook) in rows
+    {
+        let webhook = hook.as_deref().map(Webhook::from_path).and_then(Result::ok);
+        let (Ok(region), Some(webhook)) = (Region::try_from(region), webhook) else {
+            // The channel went away (or the row is odd): nothing to post any more.
+            join_announced(db, id).await?;
+            continue;
+        };
+        joins.push(PendingJoin {
+            character_id: id,
+            region,
+            char_key,
+            status: Status::parse(&status),
+            added_at,
+            squad: DiscordSquad {
+                squad_id,
+                squad_name,
+                character: format!("{name} {surname}"),
+                webhook,
+            },
+        });
+    }
+    Ok(joins)
+}
+
+/// Marks a character's joining as posted.
+///
+/// # Errors
+///
+/// On database errors.
+pub async fn join_announced(db: &SqlitePool, character_id: i64) -> anyhow::Result<()> {
+    sqlx::query("UPDATE characters SET announce_join = 0 WHERE id = ?")
+        .bind(character_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
 /// A character as its last good fetch had it; empty when it was never found.
 ///
 /// # Errors
@@ -757,11 +836,12 @@ pub async fn add_character(
     region: Region,
     character: &CharacterName,
     tags: &[Tag],
+    announce: bool,
 ) -> anyhow::Result<bool> {
     let mut tx = begin_write(db).await?;
     let inserted = sqlx::query(
-        "INSERT INTO characters (squad_id, region, name, surname, char_key, added_at)
-         VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+        "INSERT INTO characters (squad_id, region, name, surname, char_key, added_at, announce_join)
+         VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
     )
     .bind(squad_id)
     .bind(region.as_str())
@@ -769,6 +849,7 @@ pub async fn add_character(
     .bind(character.surname())
     .bind(character.key())
     .bind(now())
+    .bind(announce)
     .execute(&mut *tx)
     .await?;
     if inserted.rows_affected() == 0 {
