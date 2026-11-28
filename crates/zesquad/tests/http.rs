@@ -41,6 +41,8 @@ struct Fake {
     archive_down: Arc<AtomicBool>,
     /// The level the known character's summary says; 0 keeps the fixture's.
     level: Arc<AtomicU64>,
+    /// Items the known character wears on top of the fixture's equipment.
+    gear: Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
     /// Talent points the known character spent in Combat on top of the fixture's.
     talents: Arc<AtomicU64>,
     /// Messages posted to the fake Discord: the webhook path (with query) and the JSON body.
@@ -88,15 +90,37 @@ async fn fake_discord(
 }
 
 impl Fake {
-    /// The text of every message posted to Discord so far.
+    /// The text of every message posted to Discord so far, or for a card its title.
     fn discord_messages(&self) -> Vec<String> {
         self.discord
             .lock()
             .unwrap()
             .iter()
-            .map(|(_, body)| body["content"].as_str().unwrap_or_default().to_owned())
+            .map(|(_, body)| {
+                body["content"]
+                    .as_str()
+                    .or_else(|| body["embeds"][0]["title"].as_str())
+                    .unwrap_or_default()
+                    .to_owned()
+            })
             .collect()
     }
+
+    /// The card of the `n`th message posted to Discord.
+    fn discord_embed(&self, n: usize) -> serde_json::Value {
+        self.discord.lock().unwrap()[n].1["embeds"][0].clone()
+    }
+}
+
+/// An item as the equipment endpoint lists it.
+fn equipped(id: u64, name: &str, slot: &str, quality: &str) -> serde_json::Value {
+    serde_json::json!({
+        "item": { "id": id },
+        "slot": { "type": slot.to_uppercase(), "name": slot },
+        "quality": { "type": quality.to_uppercase(), "name": quality },
+        "name": name,
+        "level": { "value": 30 },
+    })
 }
 
 const ARCHIVE_KEY_ID: &str = "test-archive-key";
@@ -298,6 +322,10 @@ fn fake_character(
             if level > 0 {
                 doc["level"] = level.into();
             }
+        }
+        Endpoint::Equipment => {
+            let items = doc["equipped_items"].as_array_mut().unwrap();
+            items.extend(fake.gear.lock().unwrap().iter().cloned());
         }
         Endpoint::Specializations => {
             let combat = &mut doc["specialization_groups"][1]["specializations"][1];
@@ -1280,27 +1308,45 @@ async fn a_squad_posts_joins_and_level_ups_to_discord() {
     );
     // Each news message has a line of flavour under it, in Discord's small print.
     assert!(messages[1].contains(").\n-# "), "{messages:?}");
+    // Going up a level with new gear and a talent point is a card.
     app.fake.level.store(27, Ordering::SeqCst);
+    app.fake.gear.lock().unwrap().push(equipped(
+        9001,
+        "Gloves of the Quiet Lantern",
+        "Hands",
+        "rare",
+    ));
+    app.fake.talents.store(1, Ordering::SeqCst);
     let member = member_id(&page, 0);
     app.post(&format!("{squad}/characters/{member}/refresh"), &[])
         .await;
     let messages = app.discord_messages(3).await;
+    assert_eq!(messages[2], "Aldric Thornwood reached level 27");
+    let card = app.fake.discord_embed(2);
+    assert_eq!(card["author"]["name"], "Thursday raiders");
+    assert_eq!(card["author"]["url"], format!("{PUBLIC_URL}/s/{id}"));
+    assert_eq!(card["color"], 0x00ff_f468, "a rogue's yellow");
+    // The avatar, with the fetch time so Discord doesn't show one it cached earlier.
+    let avatar = card["thumbnail"]["url"].as_str().unwrap();
     assert!(
-        messages[2].starts_with("**Aldric Thornwood** reached level 27 · [Thursday raiders]"),
-        "{messages:?}"
+        avatar.starts_with("https://render.example/forever-eu/character/1-avatar.jpg?v="),
+        "{card}"
     );
-    assert!(messages[2].contains(">)\n-# "), "{messages:?}");
-    // The same level again says nothing: wait for the refresh's lookups to be done.
-    let lookups = app.fake.lookups.load(Ordering::SeqCst);
-    app.post(&format!("{squad}/characters/{member}/refresh"), &[])
-        .await;
-    for _ in 0..100 {
-        if app.fake.lookups.load(Ordering::SeqCst) >= lookups + 5 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    // Not a milestone, so no big render.
+    assert_eq!(card.get("image"), None, "{card}");
+    assert_eq!(
+        card["fields"][0]["value"],
+        "🟦 Gloves of the Quiet Lantern · Hands"
+    );
+    assert_eq!(card["fields"][1]["value"], "+1 Combat");
+    assert!(
+        card["footer"]["text"]
+            .as_str()
+            .is_some_and(|t| !t.is_empty())
+    );
+
+    // The same level again says nothing.
+    app.refresh_quietly(&squad, &member).await;
     assert_eq!(app.fake.discord_messages().len(), 3);
 
     // Stopping.
@@ -1370,6 +1416,71 @@ async fn every_version_of_a_characters_documents_is_kept() {
         .await;
     assert_eq!(r.status(), StatusCode::SEE_OTHER);
     assert_eq!(count().await, expected);
+}
+
+#[tokio::test]
+async fn at_max_level_only_new_good_gear_is_posted() {
+    let app = app(true).await;
+    let squad = app.squad("Raiders").await;
+    let url = format!("https://discord.com/api/webhooks/{WEBHOOK_ID}/{WEBHOOK_TOKEN}");
+    app.post(&format!("{squad}/discord"), &[("webhook", url.as_str())])
+        .await;
+    app.add(&squad, "Aldric-Thornwood", "").await;
+    let page = app.wait_for(&squad, "Level 26").await;
+    let member = member_id(&page, 0);
+    app.discord_messages(2).await;
+
+    // Reaching the cap is a milestone: the card shows the whole character.
+    app.fake.level.store(60, Ordering::SeqCst);
+    app.post(&format!("{squad}/characters/{member}/refresh"), &[])
+        .await;
+    assert_eq!(
+        app.discord_messages(3).await[2],
+        "Aldric Thornwood reached level 60"
+    );
+    let render = app.fake.discord_embed(2)["image"]["url"].clone();
+    assert!(
+        render
+            .as_str()
+            .unwrap()
+            .starts_with("https://render.example/forever-eu/character/1-main-raw.png?v="),
+        "{render}"
+    );
+
+    // A new epic is news, with the render to show it off.
+    let helm = equipped(9100, "Helm of the Lantern Watch", "Head", "epic");
+    app.fake.gear.lock().unwrap().push(helm.clone());
+    app.post(&format!("{squad}/characters/{member}/refresh"), &[])
+        .await;
+    assert_eq!(
+        app.discord_messages(4).await[3],
+        "Aldric Thornwood has new gear"
+    );
+    let card = app.fake.discord_embed(3);
+    assert_eq!(
+        card["fields"][0]["value"],
+        "🟪 Helm of the Lantern Watch · Head"
+    );
+    assert!(card.get("image").is_some(), "{card}");
+
+    // Taking it off for another set and putting it back on isn't, and neither is a green.
+    app.fake.gear.lock().unwrap().clear();
+    app.refresh_quietly(&squad, &member).await;
+    app.fake.gear.lock().unwrap().push(helm);
+    app.refresh_quietly(&squad, &member).await;
+    app.fake.gear.lock().unwrap().push(equipped(
+        9200,
+        "Belt of Mild Interest",
+        "Waist",
+        "uncommon",
+    ));
+    app.refresh_quietly(&squad, &member).await;
+    assert_eq!(
+        app.fake.discord_messages().len(),
+        4,
+        "{:?}",
+        app.fake.discord_messages()
+    );
 }
 
 #[tokio::test]

@@ -4,6 +4,9 @@
 //! optional and anything missing or oddly shaped is just not shown. Shapes are described in
 //! `docs/battlenet-api.md`.
 
+use std::collections::HashSet;
+use std::hash::BuildHasher;
+
 use serde_json::Value;
 
 /// The character endpoints zesquad fetches, in the order it fetches them.
@@ -104,6 +107,8 @@ pub struct Profile {
     /// Milliseconds since the epoch.
     pub last_login_ms: Option<i64>,
     pub avatar_url: Option<String>,
+    /// The full-body render, a transparent PNG.
+    pub render_url: Option<String>,
     /// Talent trees of the active group with points spent, most points first.
     pub talents: Vec<(String, u64)>,
     pub professions: Vec<Profession>,
@@ -128,8 +133,9 @@ pub struct Profession {
     pub max: u64,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Item {
+    pub id: Option<u64>,
     pub slot: String,
     pub name: String,
     /// Lower-case quality (`poor`, `common`, `uncommon`, `rare`, `epic`, `legendary`), for styling.
@@ -156,7 +162,14 @@ impl Profile {
                 .or_else(|| s["average_item_level"].as_u64());
             p.last_login_ms = s["last_login_timestamp"].as_i64();
         }
-        p.avatar_url = docs.media.as_ref().and_then(avatar);
+        p.avatar_url = docs
+            .media
+            .as_ref()
+            .and_then(|m| asset(m, &["avatar", "avatar-sd"]));
+        p.render_url = docs
+            .media
+            .as_ref()
+            .and_then(|m| asset(m, &["main-raw", "main-sd-raw", "main"]));
         p.talents = docs.specializations.as_ref().map_or_else(Vec::new, talents);
         p.professions = docs.professions.as_ref().map_or_else(Vec::new, professions);
         p.gear = docs.equipment.as_ref().map_or_else(Vec::new, gear);
@@ -194,9 +207,10 @@ fn str_at(v: &Value, path: &[&str]) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn avatar(media: &Value) -> Option<String> {
+/// The first of the `wanted` keys the media document has an image for.
+fn asset(media: &Value, wanted: &[&str]) -> Option<String> {
     let assets = media["assets"].as_array()?;
-    ["avatar", "avatar-sd"].iter().find_map(|want| {
+    wanted.iter().find_map(|want| {
         assets
             .iter()
             .find(|a| a["key"].as_str() == Some(want))
@@ -252,6 +266,7 @@ fn gear(doc: &Value) -> Vec<Item> {
         .flatten()
         .filter_map(|i| {
             Some(Item {
+                id: i["item"]["id"].as_u64(),
                 slot: str_at(i, &["slot", "name"])?,
                 name: i["name"].as_str()?.to_owned(),
                 quality: str_at(i, &["quality", "type"])
@@ -261,6 +276,63 @@ fn gear(doc: &Value) -> Vec<Item> {
             })
         })
         .collect()
+}
+
+/// Ranks item qualities from poor (0) to legendary and beyond; unknown ones rank with poor.
+#[must_use]
+pub fn quality_rank(quality: &str) -> u8 {
+    match quality {
+        "common" => 1,
+        "uncommon" => 2,
+        "rare" => 3,
+        "epic" => 4,
+        "legendary" => 5,
+        "artifact" => 6,
+        "heirloom" => 7,
+        _ => 0,
+    }
+}
+
+/// Items in `gear` the character never wore before (their ids aren't in `worn`), of at least
+/// `min_quality`, best first. Swapping back into a set worn earlier finds nothing new.
+#[must_use]
+pub fn new_items<S: BuildHasher>(
+    gear: &[Item],
+    worn: &HashSet<u64, S>,
+    min_quality: &str,
+) -> Vec<Item> {
+    let min = quality_rank(min_quality);
+    let mut items: Vec<Item> = gear
+        .iter()
+        .filter(|i| i.id.is_some_and(|id| !worn.contains(&id)))
+        .filter(|i| quality_rank(&i.quality) >= min)
+        .cloned()
+        .collect();
+    items.sort_by_key(|i| {
+        (
+            std::cmp::Reverse(quality_rank(&i.quality)),
+            std::cmp::Reverse(i.level),
+        )
+    });
+    items
+}
+
+/// Talent points spent since `before`, per tree, most first.
+#[must_use]
+pub fn talent_gains(before: &[(String, u64)], after: &[(String, u64)]) -> Vec<(String, u64)> {
+    let mut gains: Vec<(String, u64)> = after
+        .iter()
+        .filter_map(|(tree, points)| {
+            let had = before
+                .iter()
+                .find(|(t, _)| t == tree)
+                .map_or(0, |(_, p)| *p);
+            let gained = points.checked_sub(had).filter(|g| *g > 0)?;
+            Some((tree.clone(), gained))
+        })
+        .collect();
+    gains.sort_by_key(|g| std::cmp::Reverse(g.1));
+    gains
 }
 
 fn pets(doc: &Value) -> Vec<Pet> {
@@ -342,7 +414,12 @@ mod tests {
                 },
             ]
         );
+        assert_eq!(
+            p.render_url.as_deref(),
+            Some("https://render.example/forever-eu/character/1-main-raw.png")
+        );
         assert_eq!(p.gear.len(), 2);
+        assert_eq!(p.gear[1].id, Some(2));
         assert_eq!(p.gear[0].quality, "poor");
         assert_eq!(p.gear[1].level, Some(18));
         assert_eq!(
@@ -391,6 +468,67 @@ mod tests {
         let mut docs = Documents::default();
         docs.set(Endpoint::Summary, json!({"average_item_level": 9}));
         assert_eq!(Profile::from_documents(&docs).item_level, Some(9));
+    }
+
+    fn item(id: u64, slot: &str, quality: &str, level: u64) -> Item {
+        Item {
+            id: Some(id),
+            slot: slot.into(),
+            name: format!("Item {id}"),
+            quality: quality.into(),
+            level: Some(level),
+        }
+    }
+
+    #[test]
+    fn new_items_are_ones_never_worn() {
+        let gear = [
+            item(1, "Head", "rare", 50),
+            item(2, "Chest", "epic", 60),
+            item(3, "Finger 1", "rare", 58),
+            item(4, "Finger 2", "uncommon", 55),
+            item(5, "Shirt", "common", 1),
+            Item {
+                id: None,
+                ..item(6, "Back", "epic", 60)
+            },
+        ];
+        let worn: HashSet<u64> = [1].into();
+        let ids = |items: Vec<Item>| items.iter().map(|i| i.id.unwrap()).collect::<Vec<_>>();
+        // Best first; what was worn before and items without an id don't count.
+        assert_eq!(ids(new_items(&gear, &worn, "uncommon")), [2, 3, 4]);
+        assert_eq!(ids(new_items(&gear, &worn, "rare")), [2, 3]);
+        assert_eq!(ids(new_items(&gear, &worn, "poor")), [2, 3, 4, 5]);
+        // Putting an old set back on is nothing new.
+        let all: HashSet<u64> = (1..=6).collect();
+        assert_eq!(new_items(&gear, &all, "poor"), []);
+    }
+
+    #[test]
+    fn talent_gains_per_tree() {
+        let before = [("Combat".to_owned(), 17), ("Assassination".to_owned(), 5)];
+        let after = [
+            ("Combat".to_owned(), 18),
+            ("Assassination".to_owned(), 5),
+            ("Subtlety".to_owned(), 2),
+        ];
+        assert_eq!(
+            talent_gains(&before, &after),
+            [("Subtlety".to_owned(), 2), ("Combat".to_owned(), 1)]
+        );
+        // A respec that took points away gains nothing there.
+        assert_eq!(talent_gains(&after, &before), []);
+    }
+
+    #[test]
+    fn qualities_rank_upwards() {
+        let order = ["poor", "common", "uncommon", "rare", "epic", "legendary"];
+        assert!(
+            order
+                .windows(2)
+                .all(|w| quality_rank(w[0]) < quality_rank(w[1]))
+        );
+        assert_eq!(quality_rank("shiny"), 0);
     }
 
     #[test]

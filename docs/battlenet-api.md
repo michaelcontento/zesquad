@@ -194,7 +194,10 @@ with made-up values and the `_links` / `href` fields left out:
   `tiers[] {skill_points, max_skill_points}`.
 
 Character renders: `character-media` lists `avatar`, `inset`, `main` image URLs, generated on
-logout. A missing avatar can fall back to a generic one with
+logout. The URL is built from the character id, so it stays the same when the render changes.
+The render host ignores query parameters it doesn't know: `/shadow/avatar/1-0.jpg?v=1764300000`
+served the same image as without (checked 2026-11-28), so zesquad adds `?v=` to bust Discord's
+image cache. A missing avatar can fall back to a generic one with
 `?alt=/shadow/avatar/{race-id}-{gender-id}.jpg` (gender 0 male, 1 female). [renders]
 
 ## Auction houses

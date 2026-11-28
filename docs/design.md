@@ -68,7 +68,8 @@ endpoint's last snapshot, so a character's gear, talents and levels over time ar
 at later. Unchanged refreshes add nothing, but the summary changes on every login
 (`last_login_timestamp`), so it's most of the rows. Snapshots have no foreign key to `armory`
 and stay when a character leaves every squad. The migration seeded them with the documents
-stored at the time. Nothing reads them yet.
+stored at the time. Nothing reads them yet except the Discord gear posts, which ask for every
+item id a character was seen wearing (`db::worn_items`).
 
 **TODO:** nothing is ever deleted. Once the table gets big, expire old snapshots (keep, say, the
 last one per level and per week) or move them to object storage like the auction archive.
@@ -301,8 +302,9 @@ and the cookie written back. The cookie only holds ids the browser already had, 
 nothing new.
 
 A squad can post its news to a Discord channel through a webhook (`discord.rs`, and
-`zesquad_core::discord`): a character added, and a character going up a level, which the
-Armory sync spots by comparing the stored summary's level with the new one. Only Discord's own
+`zesquad_core::discord`): a character added, a character going up a level, and new gear at the
+level cap. The Armory sync spots the last two by comparing the character as stored before a
+fetch with the new one (`discord::news`). Only Discord's own
 webhook URLs are taken, so a squad can't make the server send requests elsewhere; the
 webhook's path is kept in `squads.discord_webhook`, and pages only ever show the end of its id,
 since the token is a secret. Setting one up posts a hello and waits for it, so a wrong or
@@ -310,10 +312,22 @@ deleted webhook is refused on the spot; later posts go in the background and a f
 logged. Messages turn mentions off (`allowed_mentions`) and escape Markdown, so names can't
 ping anyone or add links, and they link the squad when `ZESQUAD_PUBLIC_URL` is set. Group DMs
 can't have webhooks, so it's a server channel or one of its threads (`?thread_id=`).
-Each news message ends with a line of flavour in Discord's small print (`-# `): a welcome for
-a join, and for a level-up a line for the milestone (10, 20, … 60, some per class, like a
-hunter's pet at 10) or else one for the character's class or anyone. The line is picked by
-hashing the name and level rather than at random, so the same event always reads the same.
+
+A hello and a join are a line of text, with a welcome in Discord's small print (`-# `) under a
+join. A level-up is an embed: the squad on top, "Name reached level N", the class colour down
+the side, the avatar, and side by side the gear (uncommon or better) the character never wore
+before and the talent points spent since the last fetch. Milestones (10, 20, … 60) add the
+full-body render. "Never wore before" means its item id isn't in any equipment snapshot (see
+Armory snapshots), so swapping back into an old set isn't news. At the cap there's no level to
+announce, so only rare or better gear never worn before gets a post ("Name has new gear", with
+the render); a healing set put on for the evening doesn't. With no equipment snapshot yet,
+nothing counts as new. Picture URLs get `?v=<fetch time>`: Blizzard keeps a character's render
+at one URL, and Discord would show the copy it cached at an earlier level.
+
+Each card ends with a line of flavour in the footer: for a level-up a line for the milestone
+(10, 20, … 60, some per class, like a hunter's pet at 10) or else one for the character's class
+or anyone, and one about loot for gear. The line is picked by hashing the name and level (or the
+items) rather than at random, so the same event always reads the same.
 
 With `ZESQUAD_PUBLIC_URL` and Battle.net credentials, people can log in with Battle.net
 (`login.rs`, authorization code flow, `scope=openid`): zesquad keeps the account id and

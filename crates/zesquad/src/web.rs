@@ -1663,7 +1663,7 @@ async fn set_webhook(
         Ok(hook) => {
             let link = state.discord.squad_link(&squad.id);
             let hello = zesquad_core::discord::hello(&squad.name, link.as_deref());
-            match state.discord.post(&hook, &hello).await {
+            match state.discord.post(&hook, &hello.into()).await {
                 Ok(()) => {
                     db::set_webhook(&state.db, &squad.id, Some(&hook)).await?;
                     None
@@ -1737,7 +1737,7 @@ async fn add_character(
                     let link = state.discord.squad_link(&squad.id);
                     let who = format!("{} {}", character.name(), character.surname());
                     let message = zesquad_core::discord::joined(&who, &squad.name, link.as_deref());
-                    state.discord.send(hook, message);
+                    state.discord.send(hook, message.into());
                 }
                 None
             } else {

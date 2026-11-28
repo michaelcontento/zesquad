@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use reqwest::Url;
-use zesquad_core::discord::Webhook;
+use zesquad_core::discord::{Message, Webhook};
 
 use crate::web::squad_path;
 
@@ -49,12 +49,12 @@ impl Discord {
         ))
     }
 
-    /// Posts `content` and waits for Discord to take it.
+    /// Posts a message and waits for Discord to take it.
     ///
     /// # Errors
     ///
     /// When Discord can't be reached or refuses the message; a deleted webhook answers 404.
-    pub async fn post(&self, hook: &Webhook, content: &str) -> anyhow::Result<()> {
+    pub async fn post(&self, hook: &Webhook, message: &Message) -> anyhow::Result<()> {
         let path = hook.path();
         let sep = if path.contains('?') { '&' } else { '?' };
         let url = self
@@ -62,12 +62,10 @@ impl Discord {
             .api_url
             .join(&format!("{path}{sep}wait=true"))
             .context("webhook URL")?;
-        let body = serde_json::json!({
-            "content": content,
-            "username": "zesquad",
-            // No @everyone, @here, role or user pings, whatever a name says.
-            "allowed_mentions": { "parse": [] },
-        });
+        let mut body = message.json();
+        body["username"] = "zesquad".into();
+        // No @everyone, @here, role or user pings, whatever a name says.
+        body["allowed_mentions"] = serde_json::json!({ "parse": [] });
         let response = self
             .http
             .post(url)
@@ -81,10 +79,10 @@ impl Discord {
     }
 
     /// Posts in the background, logging a failure.
-    pub fn send(self: &Arc<Self>, hook: Webhook, content: String) {
+    pub fn send(self: &Arc<Self>, hook: Webhook, message: Message) {
         let discord = self.clone();
         tokio::spawn(async move {
-            if let Err(e) = discord.post(&hook, &content).await {
+            if let Err(e) = discord.post(&hook, &message).await {
                 tracing::warn!("discord: {e:#}");
             }
         });

@@ -151,22 +151,45 @@ pub async fn discord_squads_with(
         .collect())
 }
 
-/// A character's level from its last good Armory summary, if any.
+/// A character as its last good fetch had it; empty when it was never found.
 ///
 /// # Errors
 ///
 /// On database errors.
-pub async fn armory_level(db: &SqlitePool, region: &str, key: &str) -> anyhow::Result<Option<u64>> {
-    let level: Option<Option<i64>> = sqlx::query_scalar(
-        "SELECT json_extract(body, '$.level') FROM armory_documents
-         WHERE region = ? AND char_key = ? AND endpoint = ?",
+pub async fn armory_profile(
+    db: &SqlitePool,
+    region: Region,
+    key: &str,
+) -> anyhow::Result<Arc<Profile>> {
+    Ok(load_armory(db, region.as_str(), key).await?.profile)
+}
+
+/// The ids of every item in the character's equipment snapshots: everything it was seen
+/// wearing.
+///
+/// # Errors
+///
+/// On database errors.
+pub async fn worn_items(
+    db: &SqlitePool,
+    region: Region,
+    key: &str,
+) -> anyhow::Result<std::collections::HashSet<u64>> {
+    let ids: Vec<i64> = sqlx::query_scalar(
+        "SELECT DISTINCT json_extract(i.value, '$.item.id')
+         FROM armory_snapshots s, json_each(s.body, '$.equipped_items') i
+         WHERE s.region = ? AND s.char_key = ? AND s.endpoint = ?
+           AND json_type(i.value, '$.item.id') = 'integer'",
     )
-    .bind(region)
+    .bind(region.as_str())
     .bind(key)
-    .bind(Endpoint::Summary.as_str())
-    .fetch_optional(db)
+    .bind(Endpoint::Equipment.as_str())
+    .fetch_all(db)
     .await?;
-    Ok(level.flatten().and_then(|l| u64::try_from(l).ok()))
+    Ok(ids
+        .into_iter()
+        .filter_map(|id| u64::try_from(id).ok())
+        .collect())
 }
 
 /// Starts a squad. With an `owner` (accounts on), it's theirs, unlisted, with an invite link;

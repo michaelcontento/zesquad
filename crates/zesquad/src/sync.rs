@@ -6,7 +6,7 @@ use std::time::Duration;
 use sqlx::SqlitePool;
 use tokio::sync::Notify;
 use zesquad_core::Region;
-use zesquad_core::armory::{Endpoint, Profile};
+use zesquad_core::armory::{Documents, Endpoint, Profile};
 use zesquad_core::discord;
 use zesquad_core::guild::{self, Slug};
 
@@ -29,7 +29,7 @@ pub struct Syncer {
     /// Notified when a character or guild is added or a refresh asked for, so it's fetched
     /// right away.
     pub wake: Arc<Notify>,
-    /// Tells squads' Discord channels about level-ups.
+    /// Tells squads' Discord channels about level-ups and new gear.
     pub discord: Arc<Discord>,
 }
 
@@ -56,26 +56,27 @@ impl Syncer {
         let interval = i64::try_from(self.interval.as_secs()).unwrap_or(i64::MAX);
         let due = db::due(&self.db, db::now(), interval).await?;
         for (region, key) in &due {
-            let before = db::armory_level(&self.db, region.as_str(), key).await?;
+            let before = db::armory_profile(&self.db, *region, key).await?;
+            let worn = db::worn_items(&self.db, *region, key).await?;
             let fetched = self.fetch(*region, key).await;
             if let Fetched::Failed(e) = &fetched {
                 tracing::warn!(character = %key, %region, "armory fetch failed: {e}");
             }
-            let summary = match &fetched {
-                Fetched::Found(docs) => docs
-                    .iter()
-                    .find(|(e, _)| *e == Endpoint::Summary)
-                    .map(|(_, doc)| doc),
+            let after = match &fetched {
+                Fetched::Found(docs) => {
+                    let mut parsed = Documents::default();
+                    for (endpoint, doc) in docs {
+                        parsed.set(*endpoint, doc.clone());
+                    }
+                    Some(Profile::from_documents(&parsed))
+                }
                 _ => None,
             };
-            let after = summary.and_then(|doc| doc["level"].as_u64());
-            let class = summary
-                .and_then(|doc| doc["character_class"]["name"].as_str())
-                .map(str::to_owned);
             db::store(&self.db, region.as_str(), key, fetched).await?;
-            if let Some(level) = discord::level_up(before, after) {
-                self.announce_level(*region, key, level, class.as_deref())
-                    .await?;
+            if let Some(after) = after
+                && let Some(news) = discord::news(&before, &after, &worn)
+            {
+                self.announce(*region, key, &news, &after).await?;
             }
             tokio::time::sleep(PAUSE).await;
         }
@@ -113,22 +114,26 @@ impl Syncer {
         Fetched::Found(docs)
     }
 
-    /// Tells every squad with this character and a Discord channel that it went up a level.
-    async fn announce_level(
+    /// Tells every squad with this character and a Discord channel the news.
+    async fn announce(
         &self,
         region: Region,
         key: &str,
-        level: u64,
-        class: Option<&str>,
+        news: &discord::News,
+        profile: &Profile,
     ) -> anyhow::Result<()> {
+        let version = db::now();
         for squad in db::discord_squads_with(&self.db, region, key).await? {
             let link = self.discord.squad_link(&squad.squad_id);
-            let message = discord::levelled(
-                &squad.character,
-                level,
-                class,
-                &squad.squad_name,
-                link.as_deref(),
+            let message = discord::message(
+                news,
+                &discord::Post {
+                    character: &squad.character,
+                    squad_name: &squad.squad_name,
+                    link: link.as_deref(),
+                    profile,
+                    version,
+                },
             );
             self.discord.send(squad.webhook, message);
         }

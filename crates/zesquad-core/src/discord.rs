@@ -5,7 +5,13 @@
 //! anywhere else. What's kept is the webhook's path (`/api/webhooks/<id>/<token>`, with an
 //! optional `?thread_id=`), and messages go to Discord's API host, or a fake in tests.
 
+use std::collections::HashSet;
 use std::fmt;
+use std::hash::BuildHasher;
+
+use serde_json::{Value, json};
+
+use crate::armory::{Item, Profile, new_items, talent_gains};
 
 /// Hosts Discord serves webhooks on.
 const HOSTS: [&str; 4] = [
@@ -131,15 +137,6 @@ fn is_snowflake(s: &str) -> bool {
     is_digits(s) && s.len() <= 20
 }
 
-/// The new level, when a character went up: both known and the new one higher.
-#[must_use]
-pub fn level_up(before: Option<u64>, after: Option<u64>) -> Option<u64> {
-    match (before, after) {
-        (Some(before), Some(after)) if after > before => Some(after),
-        _ => None,
-    }
-}
-
 /// Text that Discord shows as typed: Markdown's special characters escaped. Mentions are
 /// switched off when posting, so `@everyone` in a squad name can't ping anyone.
 #[must_use]
@@ -199,22 +196,251 @@ pub fn joined(character: &str, squad_name: &str, link: Option<&str>) -> String {
     )
 }
 
-/// `**Name** reached level N · Squad`, and a line of flavour under it: one for the milestone
-/// when the level is one, otherwise one for the class or anyone.
+/// The level cap on Forever. Gear is only news here: below it, a level-up tells it.
+pub const MAX_LEVEL: u64 = 60;
+
+/// Something worth telling a squad about a character, from comparing two fetches.
+#[derive(Debug, Clone, PartialEq)]
+pub enum News {
+    /// Went up to `level`, with the gear (uncommon or better) it never wore before and the
+    /// talent points spent since.
+    Levelled {
+        level: u64,
+        gear: Vec<Item>,
+        talents: Vec<(String, u64)>,
+    },
+    /// At the level cap, put on rare or better gear it never wore before. Swapping between
+    /// sets it had on before, like a healing set, isn't news.
+    Geared { gear: Vec<Item> },
+}
+
+/// What's worth a post between the last fetch (`before`) and this one. `worn` holds the ids of
+/// every item in the character's earlier equipment; when it's empty nothing is known about
+/// earlier gear, so no gear counts as new.
 #[must_use]
-pub fn levelled(
-    character: &str,
-    level: u64,
-    class: Option<&str>,
-    squad_name: &str,
-    link: Option<&str>,
-) -> String {
-    let flavour = level_flavour(character, level, class);
-    format!(
-        "**{}** reached level {level} · {}\n-# {flavour}",
-        escape(character),
-        squad(squad_name, link)
-    )
+pub fn news<S: BuildHasher>(
+    before: &Profile,
+    after: &Profile,
+    worn: &HashSet<u64, S>,
+) -> Option<News> {
+    let (Some(was), Some(level)) = (before.level, after.level) else {
+        return None;
+    };
+    let new_gear = |min_quality| {
+        if worn.is_empty() {
+            Vec::new()
+        } else {
+            new_items(&after.gear, worn, min_quality)
+        }
+    };
+    if level > was {
+        return Some(News::Levelled {
+            level,
+            gear: new_gear("uncommon"),
+            talents: talent_gains(&before.talents, &after.talents),
+        });
+    }
+    if was == MAX_LEVEL && level == MAX_LEVEL {
+        let gear = new_gear("rare");
+        if !gear.is_empty() {
+            return Some(News::Geared { gear });
+        }
+    }
+    None
+}
+
+/// A message to post: text, and optionally an embed (Discord's card with a coloured edge).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Message {
+    pub content: String,
+    pub embed: Option<Embed>,
+}
+
+impl From<String> for Message {
+    fn from(content: String) -> Self {
+        Self {
+            content,
+            embed: None,
+        }
+    }
+}
+
+/// The parts of a Discord embed zesquad uses.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Embed {
+    /// The line above the title: the squad, as plain text (Discord doesn't read Markdown there).
+    pub author: String,
+    pub author_url: Option<String>,
+    pub title: String,
+    pub colour: Option<u32>,
+    /// The small picture at the top right.
+    pub thumbnail: Option<String>,
+    /// The big picture under the text.
+    pub image: Option<String>,
+    /// Name and Markdown value, shown side by side.
+    pub fields: Vec<(String, String)>,
+    /// Small print at the bottom: the flavour.
+    pub footer: String,
+}
+
+impl Message {
+    /// The JSON Discord takes, without the poster's name or mention settings.
+    #[must_use]
+    pub fn json(&self) -> Value {
+        let mut body = json!({});
+        if !self.content.is_empty() {
+            body["content"] = self.content.clone().into();
+        }
+        if let Some(e) = &self.embed {
+            let mut embed = json!({
+                "author": { "name": e.author },
+                "title": e.title,
+                "footer": { "text": e.footer },
+            });
+            if let Some(url) = &e.author_url {
+                embed["author"]["url"] = url.clone().into();
+            }
+            if let Some(colour) = e.colour {
+                embed["color"] = colour.into();
+            }
+            if let Some(url) = &e.thumbnail {
+                embed["thumbnail"] = json!({ "url": url });
+            }
+            if let Some(url) = &e.image {
+                embed["image"] = json!({ "url": url });
+            }
+            if !e.fields.is_empty() {
+                embed["fields"] = e
+                    .fields
+                    .iter()
+                    .map(|(name, value)| json!({ "name": name, "value": value, "inline": true }))
+                    .collect();
+            }
+            body["embeds"] = json!([embed]);
+        }
+        body
+    }
+}
+
+/// Who the news is about and where it goes.
+pub struct Post<'a> {
+    /// The character as the squad shows it, "Name Surname": letters only, so safe as a title.
+    pub character: &'a str,
+    pub squad_name: &'a str,
+    pub link: Option<&'a str>,
+    /// The character as just fetched, for its pictures and class.
+    pub profile: &'a Profile,
+    /// When it was fetched (Unix seconds). Added to picture URLs: Blizzard keeps a character's
+    /// render at the same URL, and Discord would show the copy it cached at an earlier level.
+    pub version: i64,
+}
+
+/// How many new items a post lists before "and N more".
+const GEAR_SHOWN: usize = 3;
+
+/// A card for the news: the squad on top, what happened as the title, the character's avatar,
+/// new gear and talent points side by side, and a line of flavour at the bottom. A milestone
+/// level or new gear at the cap gets the full-body render as well.
+#[must_use]
+pub fn message(news: &News, post: &Post) -> Message {
+    let profile = post.profile;
+    let class = profile.class.as_deref();
+    let (title, gear, talents, render, footer) = match news {
+        News::Levelled {
+            level,
+            gear,
+            talents,
+        } => (
+            format!("{} reached level {level}", post.character),
+            gear.as_slice(),
+            talents.as_slice(),
+            level % 10 == 0,
+            level_flavour(post.character, *level, class),
+        ),
+        News::Geared { gear } => {
+            let ids: Vec<String> = gear
+                .iter()
+                .filter_map(|i| i.id)
+                .map(|id| id.to_string())
+                .collect();
+            let mut seed = vec![post.character];
+            seed.extend(ids.iter().map(String::as_str));
+            (
+                format!("{} has new gear", post.character),
+                gear.as_slice(),
+                &[][..],
+                true,
+                pick(GEARED, &seed),
+            )
+        }
+    };
+    let mut fields = Vec::new();
+    if !gear.is_empty() {
+        let mut lines: Vec<String> = gear.iter().take(GEAR_SHOWN).map(gear_line).collect();
+        if gear.len() > GEAR_SHOWN {
+            lines.push(format!("and {} more", gear.len() - GEAR_SHOWN));
+        }
+        fields.push(("New gear".to_owned(), lines.join("\n")));
+    }
+    if !talents.is_empty() {
+        let gains: Vec<String> = talents
+            .iter()
+            .map(|(tree, points)| format!("+{points} {}", escape(tree)))
+            .collect();
+        fields.push(("Talents".to_owned(), gains.join("\n")));
+    }
+    Message {
+        content: String::new(),
+        embed: Some(Embed {
+            author: post.squad_name.to_owned(),
+            author_url: post.link.map(str::to_owned),
+            title,
+            colour: class.and_then(class_colour),
+            thumbnail: versioned(profile.avatar_url.as_deref(), post.version),
+            image: render
+                .then(|| versioned(profile.render_url.as_deref(), post.version))
+                .flatten(),
+            fields,
+            footer: footer.to_owned(),
+        }),
+    }
+}
+
+/// `🟪 Nightblade Cowl · Head`, the square in the item's quality colour.
+fn gear_line(item: &Item) -> String {
+    let square = match item.quality.as_str() {
+        "common" => "⬜",
+        "uncommon" => "🟩",
+        "rare" => "🟦",
+        "epic" => "🟪",
+        "legendary" | "artifact" | "heirloom" => "🟧",
+        _ => "⬛",
+    };
+    format!("{square} {} · {}", escape(&item.name), escape(&item.slot))
+}
+
+/// A picture's URL with `v=<version>` added, or nothing when it isn't `https`: Discord refuses
+/// a whole message over one bad URL. Blizzard's render host ignores the extra parameter.
+fn versioned(url: Option<&str>, version: i64) -> Option<String> {
+    let url = url.filter(|u| u.starts_with("https://"))?;
+    let sep = if url.contains('?') { '&' } else { '?' };
+    Some(format!("{url}{sep}v={version}"))
+}
+
+/// The class colours the game uses for names, as on the squad page.
+fn class_colour(class: &str) -> Option<u32> {
+    Some(match class {
+        "Warrior" => 0x00c6_9b6d,
+        "Paladin" => 0x00f4_8cba,
+        "Hunter" => 0x00aa_d372,
+        "Rogue" => 0x00ff_f468,
+        "Priest" => 0x00ff_ffff,
+        "Shaman" => 0x003a_9bff,
+        "Mage" => 0x003f_c7eb,
+        "Warlock" => 0x0087_88ee,
+        "Druid" => 0x00ff_7c0a,
+        _ => return None,
+    })
 }
 
 /// The same character reaching the same level always gets the same line, so a message is
@@ -261,6 +487,19 @@ const JOINED: &[&str] = &[
     "They've signed the charter. No refunds.",
     "Somebody fetch them a stack of linen bandages.",
     "The party is complete. Well, more complete.",
+];
+
+const GEARED: &[&str] = &[
+    "Fresh loot, freshly equipped. The old piece is off to the vendor.",
+    "Shiny! Someone check whether it was a need or a greed roll.",
+    "New gear on. The repair bill just got more expensive.",
+    "An upgrade at last. The bags are relieved.",
+    "The loot council has spoken.",
+    "Freshly geared. Somewhere a reserve list just got shorter.",
+    "Gearscore went up. Nobody is allowed to ask about the gold spent.",
+    "That's going straight into the screenshot folder.",
+    "New gear, same hearthstone.",
+    "The raid paid off. Or the auction house did.",
 ];
 
 const LEVELLED: &[&str] = &[
@@ -529,18 +768,104 @@ mod tests {
         }
     }
 
-    #[test]
-    fn levels_up_only_upwards() {
-        assert_eq!(level_up(Some(26), Some(27)), Some(27));
-        assert_eq!(level_up(Some(26), Some(29)), Some(29));
-        assert_eq!(level_up(Some(27), Some(27)), None);
-        assert_eq!(level_up(Some(27), Some(26)), None);
-        assert_eq!(level_up(None, Some(27)), None);
-        assert_eq!(level_up(Some(27), None), None);
+    fn item(id: u64, name: &str, slot: &str, quality: &str) -> Item {
+        Item {
+            id: Some(id),
+            slot: slot.into(),
+            name: name.into(),
+            quality: quality.into(),
+            level: Some(20),
+        }
+    }
+
+    fn profile(level: u64, gear: Vec<Item>, talents: &[(&str, u64)]) -> Profile {
+        Profile {
+            level: Some(level),
+            class: Some("Rogue".into()),
+            avatar_url: Some("https://render.example/1-avatar.jpg".into()),
+            render_url: Some("https://render.example/1-main-raw.png".into()),
+            gear,
+            talents: talents.iter().map(|(t, p)| ((*t).to_owned(), *p)).collect(),
+            ..Profile::default()
+        }
     }
 
     #[test]
-    fn messages() {
+    fn levelling_up_is_news() {
+        let worn: HashSet<u64> = [1].into();
+        let before = profile(
+            26,
+            vec![item(1, "Old Hat", "Head", "uncommon")],
+            &[("Combat", 17)],
+        );
+        let after = profile(
+            27,
+            vec![
+                item(1, "Old Hat", "Head", "uncommon"),
+                item(2, "Grey Rag", "Waist", "poor"),
+                item(3, "Blue Boots", "Feet", "rare"),
+            ],
+            &[("Combat", 18)],
+        );
+        assert_eq!(
+            news(&before, &after, &worn),
+            Some(News::Levelled {
+                level: 27,
+                gear: vec![item(3, "Blue Boots", "Feet", "rare")],
+                talents: vec![("Combat".into(), 1)],
+            })
+        );
+        // Not knowing either level, or the same level below the cap, is nothing.
+        assert_eq!(news(&Profile::default(), &after, &worn), None);
+        assert_eq!(news(&after, &Profile::default(), &worn), None);
+        assert_eq!(news(&after, &after, &[].into()), None);
+        assert_eq!(news(&after, &before, &worn), None);
+        // Without earlier equipment, nothing counts as new gear.
+        let Some(News::Levelled { gear, .. }) = news(&before, &after, &HashSet::new()) else {
+            panic!("no level-up");
+        };
+        assert_eq!(gear, []);
+    }
+
+    #[test]
+    fn at_the_cap_only_new_good_gear_is_news() {
+        let worn: HashSet<u64> = [1, 2].into();
+        let before = profile(60, vec![item(1, "Tank Helm", "Head", "epic")], &[]);
+        // Swapping into the healing set worn before is nothing.
+        let swapped = profile(60, vec![item(2, "Healer Helm", "Head", "epic")], &[]);
+        assert_eq!(news(&before, &swapped, &worn), None);
+        // Nor is a green.
+        let green = profile(60, vec![item(3, "Green Belt", "Waist", "uncommon")], &[]);
+        assert_eq!(news(&before, &green, &worn), None);
+        let epic = profile(60, vec![item(4, "Raid Gloves", "Hands", "epic")], &[]);
+        assert_eq!(
+            news(&before, &epic, &worn),
+            Some(News::Geared {
+                gear: vec![item(4, "Raid Gloves", "Hands", "epic")]
+            })
+        );
+        // Without earlier equipment there's nothing to compare with.
+        assert_eq!(news(&before, &epic, &HashSet::new()), None);
+        // Reaching the cap is a level-up, not a gear post.
+        let levelled = news(&profile(59, vec![], &[]), &epic, &worn);
+        assert!(
+            matches!(levelled, Some(News::Levelled { level: 60, .. })),
+            "{levelled:?}"
+        );
+    }
+
+    fn post<'a>(profile: &'a Profile, link: Option<&'a str>) -> Post<'a> {
+        Post {
+            character: "Aldric Thornwood",
+            squad_name: "Thursday *raiders*",
+            link,
+            profile,
+            version: 1_764_300_000,
+        }
+    }
+
+    #[test]
+    fn text_messages() {
         let link = Some("https://zesquad.example/s/abc");
         let message = joined("Aldric Thornwood", "Thursday *raiders*", link);
         assert!(
@@ -549,56 +874,131 @@ mod tests {
             ),
             "{message}"
         );
-        let message = levelled("Aldric Thornwood", 27, Some("Rogue"), "Raiders", None);
-        assert!(
-            message.starts_with("**Aldric Thornwood** reached level 27 · Raiders\n-# "),
-            "{message}"
-        );
         assert!(hello("Raiders", None).contains("Raiders"));
         // A name can't close the link early or start a new one.
         assert_eq!(
             squad("a](<https://evil.example>) [b", link),
             "[a\\]\\(\\<https\\://evil.example\\>\\) \\[b](<https://zesquad.example/s/abc>)"
         );
+        assert_eq!(
+            Message::from("hi".to_owned()).json(),
+            json!({ "content": "hi" })
+        );
     }
 
-    fn flavour(message: &str) -> &str {
-        message.split_once("\n-# ").unwrap().1
+    #[test]
+    fn a_level_up_is_a_card() {
+        let after = profile(27, vec![], &[]);
+        let gear: Vec<Item> = (1..=5)
+            .map(|id| item(id, &format!("Item_{id}"), "Hands", "rare"))
+            .collect();
+        let news = News::Levelled {
+            level: 27,
+            gear,
+            talents: vec![("Combat".into(), 1)],
+        };
+        let body = message(&news, &post(&after, Some("https://zesquad.example/s/abc"))).json();
+        assert_eq!(body.get("content"), None);
+        let embed = &body["embeds"][0];
+        // The squad name is plain text up there, so it isn't escaped.
+        assert_eq!(embed["author"]["name"], "Thursday *raiders*");
+        assert_eq!(embed["author"]["url"], "https://zesquad.example/s/abc");
+        assert_eq!(embed["title"], "Aldric Thornwood reached level 27");
+        assert_eq!(embed["color"], 0x00ff_f468);
+        assert_eq!(
+            embed["thumbnail"]["url"],
+            "https://render.example/1-avatar.jpg?v=1764300000"
+        );
+        // The big render is for milestones.
+        assert_eq!(embed.get("image"), None);
+        assert_eq!(
+            embed["fields"],
+            json!([
+                {
+                    "name": "New gear",
+                    "value": "🟦 Item\\_1 · Hands\n🟦 Item\\_2 · Hands\n🟦 Item\\_3 · Hands\nand 2 more",
+                    "inline": true,
+                },
+                { "name": "Talents", "value": "+1 Combat", "inline": true },
+            ])
+        );
+        assert_eq!(
+            embed["footer"]["text"],
+            level_flavour("Aldric Thornwood", 27, Some("Rogue"))
+        );
+
+        let news = News::Levelled {
+            level: 30,
+            gear: vec![],
+            talents: vec![],
+        };
+        let embed = &message(&news, &post(&after, None)).json()["embeds"][0];
+        assert_eq!(
+            embed["image"]["url"],
+            "https://render.example/1-main-raw.png?v=1764300000"
+        );
+        assert_eq!(embed.get("fields"), None);
+        assert_eq!(embed["author"].get("url"), None);
+    }
+
+    #[test]
+    fn new_gear_at_the_cap_is_a_card_with_the_render() {
+        let after = profile(60, vec![], &[]);
+        let news = News::Geared {
+            gear: vec![item(4, "Raid Gloves", "Hands", "epic")],
+        };
+        let embed = &message(&news, &post(&after, None)).json()["embeds"][0];
+        assert_eq!(embed["title"], "Aldric Thornwood has new gear");
+        assert_eq!(
+            embed["image"]["url"],
+            "https://render.example/1-main-raw.png?v=1764300000"
+        );
+        assert_eq!(embed["fields"][0]["value"], "🟪 Raid Gloves · Hands");
+        assert!(GEARED.contains(&embed["footer"]["text"].as_str().unwrap()));
+    }
+
+    #[test]
+    fn only_https_pictures() {
+        assert_eq!(versioned(Some("http://render.example/a.jpg"), 1), None);
+        assert_eq!(versioned(Some("javascript:alert(1)"), 1), None);
+        assert_eq!(versioned(None, 1), None);
+        assert_eq!(
+            versioned(Some("https://render.example/a.jpg?alt=/b.jpg"), 7).as_deref(),
+            Some("https://render.example/a.jpg?alt=/b.jpg&v=7")
+        );
+        // An unknown class has no colour rather than a wrong one.
+        let mut monk = profile(27, vec![], &[]);
+        monk.class = Some("Monk".into());
+        let news = News::Levelled {
+            level: 27,
+            gear: vec![],
+            talents: vec![],
+        };
+        assert_eq!(
+            message(&news, &post(&monk, None)).json()["embeds"][0].get("color"),
+            None
+        );
     }
 
     #[test]
     fn milestones_and_classes_get_their_own_lines() {
-        let message = levelled("Brena Ashvale", 10, Some("Hunter"), "Raiders", None);
+        let flavour = |level, class| level_flavour("Brena Ashvale", level, class);
         assert!(
             class_milestone("Hunter", 10)
                 .unwrap()
-                .contains(&flavour(&message)),
-            "{message}"
+                .contains(&flavour(10, Some("Hunter")))
         );
         // A class without a milestone at that level gets the general one.
-        let message = levelled("Brena Ashvale", 60, Some("Rogue"), "Raiders", None);
-        assert!(milestone(60).unwrap().contains(&flavour(&message)));
+        assert!(milestone(60).unwrap().contains(&flavour(60, Some("Rogue"))));
         // An unknown class, or none, still gets a line.
         for class in [None, Some("Monk")] {
-            let message = levelled("Brena Ashvale", 27, class, "Raiders", None);
-            assert!(LEVELLED.contains(&flavour(&message)), "{message}");
+            assert!(LEVELLED.contains(&flavour(27, class)));
         }
         // The same event always reads the same, but there's variety across characters.
-        assert_eq!(
-            levelled("Brena Ashvale", 27, Some("Mage"), "Raiders", None),
-            levelled("Brena Ashvale", 27, Some("Mage"), "Raiders", None)
-        );
-        let lines: std::collections::HashSet<_> = (2..60)
-            .map(|level| {
-                flavour(&levelled("Brena Ashvale", level, Some("Mage"), "R", None)).to_owned()
-            })
-            .collect();
+        assert_eq!(flavour(27, Some("Mage")), flavour(27, Some("Mage")));
+        let lines: HashSet<_> = (2..60).map(|level| flavour(level, Some("Mage"))).collect();
         assert!(lines.len() > 5, "{lines:?}");
-        assert!(
-            lines
-                .iter()
-                .any(|line| class_lines("Mage").contains(&line.as_str()))
-        );
+        assert!(lines.iter().any(|line| class_lines("Mage").contains(line)));
     }
 
     #[test]
@@ -606,7 +1006,12 @@ mod tests {
         let classes = [
             "Warrior", "Paladin", "Hunter", "Rogue", "Priest", "Shaman", "Mage", "Warlock", "Druid",
         ];
-        let mut all: Vec<&str> = JOINED.iter().chain(LEVELLED).copied().collect();
+        let mut all: Vec<&str> = JOINED
+            .iter()
+            .chain(LEVELLED)
+            .chain(GEARED)
+            .copied()
+            .collect();
         for level in 1..=60 {
             all.extend(milestone(level).unwrap_or_default());
             all.extend(
