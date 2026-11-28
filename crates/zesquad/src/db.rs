@@ -1101,7 +1101,8 @@ pub enum Fetched<E = Endpoint> {
     Failed(String),
 }
 
-/// Records a fetch. A failure keeps the documents from the last good fetch.
+/// Records a fetch. A failure keeps the documents from the last good fetch. A good one also
+/// adds a snapshot of each document that differs from its last one.
 ///
 /// # Errors
 ///
@@ -1113,6 +1114,7 @@ pub async fn store(
     fetched: Fetched,
 ) -> anyhow::Result<()> {
     let mut tx = begin_write(db).await?;
+    let at = now();
     let (status, error) = match &fetched {
         Fetched::Found(_) => (Status::Found, None),
         Fetched::NotFound => (Status::NotFound, None),
@@ -1122,7 +1124,7 @@ pub async fn store(
         "UPDATE armory SET status = ?, fetched_at = ?, error = ? WHERE region = ? AND char_key = ?",
     )
     .bind(status.as_str())
-    .bind(now())
+    .bind(at)
     .bind(error)
     .bind(region)
     .bind(key)
@@ -1137,13 +1139,30 @@ pub async fn store(
     }
     if let Fetched::Found(docs) = fetched {
         for (endpoint, body) in docs {
+            let body = body.to_string();
             sqlx::query("INSERT INTO armory_documents (region, char_key, endpoint, body) VALUES (?, ?, ?, ?)")
                 .bind(region)
                 .bind(key)
                 .bind(endpoint.as_str())
-                .bind(body.to_string())
+                .bind(&body)
                 .execute(&mut *tx)
                 .await?;
+            sqlx::query(
+                "INSERT INTO armory_snapshots (region, char_key, endpoint, fetched_at, body)
+                 SELECT ?1, ?2, ?3, ?4, ?5
+                 WHERE ?5 IS NOT (
+                     SELECT body FROM armory_snapshots
+                     WHERE region = ?1 AND char_key = ?2 AND endpoint = ?3
+                     ORDER BY id DESC LIMIT 1
+                 )",
+            )
+            .bind(region)
+            .bind(key)
+            .bind(endpoint.as_str())
+            .bind(at)
+            .bind(&body)
+            .execute(&mut *tx)
+            .await?;
         }
     }
     tx.commit().await?;

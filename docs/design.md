@@ -22,6 +22,7 @@ erDiagram
     characters ||--o{ character_tags : has
     characters }o--|| armory : "region + char_key"
     armory ||--o{ armory_documents : stores
+    armory ||--o{ armory_snapshots : "keeps every version"
     squads ||--o{ squad_members : has
     users ||--o{ squad_members : "is in"
     users ||--o{ sessions : has
@@ -46,6 +47,7 @@ erDiagram
 - `armory_documents` keeps each endpoint's raw JSON from the last good fetch; the pages parse it
   the first time a character is shown after a fetch and keep the result in memory. Showing a new
   field needs no refetch, and a failed fetch keeps the old data.
+- `armory_snapshots` keeps every version of those documents (see Armory snapshots).
 
 ## Armory sync
 
@@ -58,6 +60,18 @@ media, equipment, specializations, professions and, for hunters, hunter pets. A 
 those is skipped; any other error marks the whole fetch failed. The app token is cached until
 five minutes before it expires (halfway, for one that lives shorter), and a 401 gets one retry
 with a new token; a second 401 fails the fetch.
+
+### Armory snapshots
+
+Every good fetch also writes each document to `armory_snapshots` when its JSON differs from that
+endpoint's last snapshot, so a character's gear, talents and levels over time are there to look
+at later. Unchanged refreshes add nothing, but the summary changes on every login
+(`last_login_timestamp`), so it's most of the rows. Snapshots have no foreign key to `armory`
+and stay when a character leaves every squad. The migration seeded them with the documents
+stored at the time. Nothing reads them yet.
+
+**TODO:** nothing is ever deleted. Once the table gets big, expire old snapshots (keep, say, the
+last one per level and per week) or move them to object storage like the auction archive.
 
 ## Guilds
 

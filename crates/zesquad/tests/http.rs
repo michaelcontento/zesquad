@@ -41,6 +41,8 @@ struct Fake {
     archive_down: Arc<AtomicBool>,
     /// The level the known character's summary says; 0 keeps the fixture's.
     level: Arc<AtomicU64>,
+    /// Talent points the known character spent in Combat on top of the fixture's.
+    talents: Arc<AtomicU64>,
     /// Messages posted to the fake Discord: the webhook path (with query) and the JSON body.
     discord: Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>,
     /// Guild and roster requests.
@@ -289,12 +291,22 @@ fn fake_character(
         endpoint.as_str()
     );
     let mut body = std::fs::read_to_string(path).unwrap();
-    let level = fake.level.load(Ordering::SeqCst);
-    if endpoint == Endpoint::Summary && level > 0 {
-        let mut summary: serde_json::Value = serde_json::from_str(&body).unwrap();
-        summary["level"] = level.into();
-        body = summary.to_string();
+    let mut doc: serde_json::Value = serde_json::from_str(&body).unwrap();
+    match endpoint {
+        Endpoint::Summary => {
+            let level = fake.level.load(Ordering::SeqCst);
+            if level > 0 {
+                doc["level"] = level.into();
+            }
+        }
+        Endpoint::Specializations => {
+            let combat = &mut doc["specialization_groups"][1]["specializations"][1];
+            let points = combat["spent_points"].as_u64().unwrap();
+            combat["spent_points"] = (points + fake.talents.load(Ordering::SeqCst)).into();
+        }
+        _ => {}
     }
+    body = doc.to_string();
     ([(header::CONTENT_TYPE, "application/json")], body).into_response()
 }
 
@@ -1298,6 +1310,66 @@ async fn a_squad_posts_joins_and_level_ups_to_discord() {
     app.add(&squad, "Brena-Ashvale", "").await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(app.fake.discord_messages().len(), 3);
+}
+
+impl App {
+    /// Refreshes a character and waits until its lookups are done and anything they'd post
+    /// would have been posted.
+    async fn refresh_quietly(&self, squad: &str, member: &str) {
+        let lookups = self.fake.lookups.load(Ordering::SeqCst);
+        self.post(&format!("{squad}/characters/{member}/refresh"), &[])
+            .await;
+        for _ in 0..100 {
+            if self.fake.lookups.load(Ordering::SeqCst) >= lookups + 5 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+}
+
+#[tokio::test]
+async fn every_version_of_a_characters_documents_is_kept() {
+    let app = app(true).await;
+    let squad = app.squad("Raiders").await;
+    app.add(&squad, "Aldric-Thornwood", "").await;
+    let page = app.wait_for(&squad, "Level 26").await;
+    let member = member_id(&page, 0);
+    app.fake.level.store(27, Ordering::SeqCst);
+    app.fake.talents.store(1, Ordering::SeqCst);
+    app.post(&format!("{squad}/characters/{member}/refresh"), &[])
+        .await;
+    app.wait_for(&squad, "Level 27").await;
+    // The same documents again add nothing.
+    app.refresh_quietly(&squad, &member).await;
+
+    let db = app.db().await;
+    let count = || async {
+        let rows: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT endpoint, count(*) FROM armory_snapshots WHERE char_key = ?
+             GROUP BY endpoint ORDER BY endpoint",
+        )
+        .bind(KNOWN)
+        .fetch_all(&db)
+        .await
+        .unwrap();
+        rows
+    };
+    let expected = [
+        ("equipment".to_owned(), 1),
+        ("media".to_owned(), 1),
+        ("professions".to_owned(), 1),
+        ("specializations".to_owned(), 2),
+        ("summary".to_owned(), 2),
+    ];
+    assert_eq!(count().await, expected);
+    // They outlive the character.
+    let r = app
+        .post(&format!("{squad}/characters/{member}/delete"), &[])
+        .await;
+    assert_eq!(r.status(), StatusCode::SEE_OTHER);
+    assert_eq!(count().await, expected);
 }
 
 #[tokio::test]
