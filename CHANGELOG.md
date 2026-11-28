@@ -2,6 +2,14 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.11.28
+
+### Features
+
+- **db**: Keep every version of a character's armory data ([1c5e422](https://github.com/tinnet/zesquad/commit/1c5e42275a7691e9d6a964cce1006648936ddf2f))
+- Post level-ups and new max-level gear to discord as cards ([4a56bc8](https://github.com/tinnet/zesquad/commit/4a56bc852ba0fa888bae0cbdcee60cf46a38ea90))
+- Post joins to discord as cards once the armory knows the character ([27556fc](https://github.com/tinnet/zesquad/commit/27556fcf828820edd4458e82ae55dd3211d9155b))
+
 ## 2026.11.27.1
 
 ### Fixes
