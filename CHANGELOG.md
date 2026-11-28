@@ -2,6 +2,12 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.11.28.1
+
+### Features
+
+- Show the character cropped in the corner of discord cards ([c933fe7](https://github.com/tinnet/zesquad/commit/c933fe74cb2851ae5e6475547d70ec8d3879b038))
+
 ## 2026.11.28
 
 ### Features
