@@ -342,6 +342,8 @@ a.guild:hover { color: var(--text); }
 .candle-chart .bar.down .body { fill: var(--c); }
 .candle-chart .bar .vol { fill: color-mix(in srgb, var(--c) 45%, transparent); }
 .candle-chart .slot { fill: transparent; }
+.candle-chart .supply .line { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-linejoin: round; }
+.candle-chart .supply .area { fill: color-mix(in srgb, var(--accent) 14%, transparent); }
 .candle-chart .bar:hover .slot { fill: color-mix(in srgb, var(--text) 7%, transparent); }
 h2.section { font-size: 1.1rem; margin: 1.5rem 0 .25rem; }
 .houses-now th a { color: inherit; text-decoration: none; }

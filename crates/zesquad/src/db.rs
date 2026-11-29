@@ -2098,6 +2098,10 @@ async fn snapshots(
         .collect())
 }
 
+/// A condensed day's row: item, lowest listing, median, lowest median (`None` before it was
+/// kept), highest median, units, snapshots.
+type DailyRow = (u32, i64, i64, Option<i64>, i64, i64, i64);
+
 /// A house's daily prices for `day` (days since the epoch, UTC), by item.
 ///
 /// # Errors
@@ -2109,9 +2113,9 @@ pub async fn daily_auctions(
     house: u32,
     day: i64,
 ) -> anyhow::Result<Vec<auctions::DailyPrices>> {
-    let rows: Vec<(u32, i64, i64, i64, i64, i64)> = sqlx::query_as(
-        "SELECT item, min_price, median_price, max_price, quantity, snapshots FROM auction_daily
-         WHERE region = ? AND house = ? AND day = ? ORDER BY item",
+    let rows: Vec<DailyRow> = sqlx::query_as(
+        "SELECT item, min_price, median_price, low_price, max_price, quantity, snapshots
+         FROM auction_daily WHERE region = ? AND house = ? AND day = ? ORDER BY item",
     )
     .bind(region.as_str())
     .bind(house)
@@ -2121,10 +2125,12 @@ pub async fn daily_auctions(
     Ok(rows
         .into_iter()
         .map(
-            |(item, min, median, max, quantity, snapshots)| auctions::DailyPrices {
+            |(item, min, median, low, max, quantity, snapshots)| auctions::DailyPrices {
                 item,
                 min_price: uint(min),
                 median_price: uint(median),
+                // Not known for days condensed before it was kept.
+                low_price: uint(low.unwrap_or(median)),
                 max_price: uint(max),
                 quantity: uint(quantity),
                 snapshots: uint(snapshots),
@@ -2169,8 +2175,9 @@ pub async fn condense_auctions(
                 };
                 sqlx::query(
                     "INSERT OR REPLACE INTO auction_daily
-                     (region, house, day, item, min_price, median_price, max_price, quantity, snapshots)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                     (region, house, day, item, min_price, median_price, low_price, max_price,
+                      quantity, snapshots)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 )
                 .bind(region.as_str())
                 .bind(house)
@@ -2178,6 +2185,7 @@ pub async fn condense_auctions(
                 .bind(d.item)
                 .bind(int(d.min_price))
                 .bind(int(d.median_price))
+                .bind(int(d.low_price))
                 .bind(int(d.max_price))
                 .bind(int(d.quantity))
                 .bind(int(d.snapshots))
@@ -2473,6 +2481,11 @@ pub async fn price_series(
 
 // ---- one item's history ----
 
+/// A reading's row: time, median, lowest and highest median (`None` for a day condensed
+/// before its lowest was kept), lowest listing, units on sale, units sold (`None` when not
+/// compared).
+type ReadingRow = (i64, i64, Option<i64>, Option<i64>, i64, i64, Option<i64>);
+
 /// One item's prices and sales in a house since `since`, for its chart.
 #[derive(Debug, Default)]
 pub struct ItemHistory {
@@ -2513,10 +2526,18 @@ pub async fn item_history(
         .map_or(i64::MIN, |t| t.min(last_day));
     let first_day = auctions::day(since);
     let mut history = ItemHistory::default();
-    let mut push = |(at, median, lowest, quantity, sold): (i64, i64, i64, i64, Option<i64>)| {
+    let mut push = |(at, median, low, high, lowest, quantity, sold): ReadingRow| {
+        // A day condensed before its lowest median was kept has neither end: a wick only up
+        // would read as never lower.
+        let (low, high) = match (low, high) {
+            (Some(low), Some(high)) => (low, high),
+            _ => (median, median),
+        };
         history.readings.push(Reading {
             at,
             median: uint(median),
+            low: uint(low),
+            high: uint(high),
             lowest: uint(lowest),
             quantity: uint(quantity),
         });
@@ -2525,9 +2546,10 @@ pub async fn item_history(
         }
     };
     if last_day >= first_day {
-        let rows: Vec<(i64, i64, i64, i64, Option<i64>)> = sqlx::query_as(
+        let rows: Vec<ReadingRow> = sqlx::query_as(
             "WITH RECURSIVE days(day) AS (SELECT ?1 UNION ALL SELECT day + 1 FROM days WHERE day < ?2)
-             SELECT d.day * 86400, d.median_price, d.min_price, d.quantity, s.sold
+             SELECT d.day * 86400, d.median_price, d.low_price, d.max_price, d.min_price,
+                    d.quantity, s.sold
              FROM days
              JOIN auction_daily d ON d.region = ?3 AND d.house = ?4 AND d.day = days.day AND d.item = ?5
              LEFT JOIN auction_daily_sales s
@@ -2544,8 +2566,9 @@ pub async fn item_history(
         rows.into_iter().for_each(&mut push);
     }
     if let Some(from) = first_snapshot {
-        let rows: Vec<(i64, i64, i64, i64, Option<i64>)> = sqlx::query_as(
-            "SELECT t.at, s.median_price, s.min_price, s.quantity, x.sold
+        let rows: Vec<ReadingRow> = sqlx::query_as(
+            "SELECT t.at, s.median_price, s.median_price, s.median_price, s.min_price,
+                    s.quantity, x.sold
              FROM auction_snapshot_times t
              JOIN auction_snapshots s
                ON s.region = t.region AND s.house = t.house AND s.at = t.at AND s.item = ?1

@@ -102,6 +102,10 @@ pub struct Reading {
     pub at: i64,
     /// The typical price: the snapshot's median, or the day's median of medians.
     pub median: u64,
+    /// How low and high the typical price went: the median itself for a snapshot, the
+    /// lowest and highest of its snapshots' medians for a day.
+    pub low: u64,
+    pub high: u64,
     /// The cheapest listing.
     pub lowest: u64,
     /// Units on sale.
@@ -121,7 +125,7 @@ pub struct Candle {
     pub close: u64,
     /// The cheapest listing seen.
     pub lowest: u64,
-    /// Units on sale at the last reading.
+    /// Units on sale at the last reading (on average over the day, for a condensed one).
     pub quantity: u64,
     /// Units sold, estimated (see [`crate::sales`]).
     pub sold: u64,
@@ -138,12 +142,11 @@ pub fn candles(readings: &[Reading], sales: &[(i64, u64)], res: Resolution) -> V
         let start = res.start(group[0].at);
         let open = out.last().map_or(group[0].median, |c| c.close);
         let last = group[group.len() - 1];
-        let medians = group.iter().map(|r| r.median).chain([open]);
         out.push(Candle {
             start,
             open,
-            high: medians.clone().max().unwrap_or(open),
-            low: medians.min().unwrap_or(open),
+            high: group.iter().map(|r| r.high).fold(open, u64::max),
+            low: group.iter().map(|r| r.low).fold(open, u64::min),
             close: last.median,
             lowest: group.iter().map(|r| r.lowest).min().unwrap_or(last.lowest),
             quantity: last.quantity,
@@ -167,7 +170,8 @@ pub struct Tick {
 }
 
 /// A candle laid out: its slot across the chart, the body and wick in the price pane and the
-/// bar in the volume pane, in pixels from the top left.
+/// bar in the volume pane, in pixels from the top left. (Units on sale are one line,
+/// [`Chart::supply`].)
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Bar {
     /// The slot's left edge and width, for hovering.
@@ -188,26 +192,38 @@ pub struct Bar {
     pub vol_h: f64,
 }
 
-/// The chart's size, in pixels.
+/// The chart's size, in pixels: three panes, one under the other, prices, units on sale and
+/// units sold, each measure on its own scale.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Size {
-    /// The plot's width; the price labels go to the right of it.
+    /// The plot's width; the labels go to the right of it.
     pub plot_w: f64,
     pub price_h: f64,
-    /// Between the price and volume panes.
+    /// Between two panes.
     pub gap: f64,
+    pub supply_h: f64,
     pub volume_h: f64,
 }
 
 impl Size {
     #[must_use]
-    pub fn volume_top(self) -> f64 {
+    pub fn supply_top(self) -> f64 {
         self.price_h + self.gap
     }
 
     #[must_use]
+    pub fn supply_bottom(self) -> f64 {
+        self.supply_top() + self.supply_h
+    }
+
+    #[must_use]
+    pub fn volume_top(self) -> f64 {
+        self.supply_bottom() + self.gap
+    }
+
+    #[must_use]
     pub fn bottom(self) -> f64 {
-        self.price_h + self.gap + self.volume_h
+        self.volume_top() + self.volume_h
     }
 }
 
@@ -223,11 +239,18 @@ pub struct Chart {
     pub last: Tick,
     /// The most sold in one candle, the volume pane's top; 0 when none sold.
     pub most_sold: u64,
+    /// Units on sale through each candle's middle, an SVG path, and the same closed along the
+    /// pane's bottom to fill under it.
+    pub supply: String,
+    pub supply_area: String,
+    /// The most on sale at one candle, the supply pane's top.
+    pub most_on_sale: u64,
 }
 
 /// Lays `candles` out side by side, each the same width, gaps in time left out like a
 /// trading chart. Prices fill the price pane between round levels just outside their
-/// range; units sold fill the volume pane from the bottom. `None` without candles.
+/// range; units on sale and units sold each fill their pane from zero up. `None` without
+/// candles.
 #[must_use]
 #[allow(clippy::cast_precision_loss)] // pixels: a candle count or price far below 2^52
 pub fn chart(candles: &[Candle], res: Resolution, size: Size) -> Option<Chart> {
@@ -241,7 +264,7 @@ pub fn chart(candles: &[Candle], res: Resolution, size: Size) -> Option<Chart> {
     let slot = size.plot_w / candles.len() as f64;
     let body_w = round((slot * 0.7).clamp(1.0, 14.0));
     let most_sold = candles.iter().map(|c| c.sold).max().unwrap_or(0);
-    let bars = candles
+    let bars: Vec<Bar> = candles
         .iter()
         .enumerate()
         .map(|(i, c)| {
@@ -288,6 +311,26 @@ pub fn chart(candles: &[Candle], res: Resolution, size: Size) -> Option<Chart> {
             label: res.tick(c.start),
         })
         .collect();
+    let most_on_sale = candles.iter().map(|c| c.quantity).max().unwrap_or(0);
+    let points: Vec<String> = candles
+        .iter()
+        .zip(&bars)
+        .map(|(c, b): (&Candle, &Bar)| {
+            let h = if most_on_sale == 0 {
+                0.0
+            } else {
+                c.quantity as f64 / most_on_sale as f64 * size.supply_h
+            };
+            format!("{},{}", b.x, round(size.supply_bottom() - h))
+        })
+        .collect();
+    let supply = format!("M{}", points.join(" L"));
+    let (first_x, last_x) = (bars[0].x, bars[bars.len() - 1].x);
+    let floor = size.supply_bottom();
+    let supply_area = format!(
+        "M{first_x},{floor} L{} L{last_x},{floor} Z",
+        points.join(" L")
+    );
     let close = candles[candles.len() - 1].close;
     Some(Chart {
         bars,
@@ -298,6 +341,9 @@ pub fn chart(candles: &[Candle], res: Resolution, size: Size) -> Option<Chart> {
             label: auctions::money(close),
         },
         most_sold,
+        supply,
+        supply_area,
+        most_on_sale,
     })
 }
 
@@ -350,6 +396,8 @@ mod tests {
         Reading {
             at,
             median,
+            low: median,
+            high: median,
             lowest: median / 2,
             quantity: median,
         }
@@ -442,6 +490,33 @@ mod tests {
     }
 
     #[test]
+    fn a_condensed_day_has_wicks_from_its_lowest_and_highest_median() {
+        let day = 20_000 * DAY;
+        let readings = [
+            Reading {
+                low: 90,
+                high: 130,
+                ..reading(day, 100)
+            },
+            reading(day + DAY, 110),
+        ];
+        let ohlc: Vec<_> = candles(&readings, &[], Resolution::Week)
+            .iter()
+            .chain(&candles(&readings, &[], Resolution::Day))
+            .map(|c| (c.open, c.high, c.low, c.close))
+            .collect();
+        // 4 Oct 2024 was a Friday: a week of both days, then each day.
+        assert_eq!(
+            ohlc,
+            [
+                (100, 130, 90, 110),
+                (100, 130, 90, 100),
+                (100, 110, 100, 110)
+            ]
+        );
+    }
+
+    #[test]
     fn levels_are_round_and_around_the_prices() {
         assert_eq!(levels(80, 150), (80, 160, 20));
         assert_eq!(levels(10_000, 10_000), (9_000, 11_000, 1_000));
@@ -461,6 +536,7 @@ mod tests {
             plot_w: 100.0,
             price_h: 100.0,
             gap: 10.0,
+            supply_h: 30.0,
             volume_h: 20.0,
         };
         let chart = chart(&c, Resolution::Day, size).unwrap();
@@ -473,8 +549,12 @@ mod tests {
         assert_eq!((first.x, second.x), (25.0, 75.0));
         assert!(second.up && second.body_y < first.body_y);
         assert_eq!((second.body_y, second.body_h), (0.0, 100.0));
-        assert_eq!((second.vol_y, second.vol_h), (110.0, 20.0));
-        assert_eq!((first.vol_y, first.vol_h), (120.0, 10.0));
+        assert_eq!((second.vol_y, second.vol_h), (150.0, 20.0));
+        assert_eq!((first.vol_y, first.vol_h), (160.0, 10.0));
+        // On sale: 100 then 200 (the readings' quantity is their median), from 0 at 140 up.
+        assert_eq!(chart.most_on_sale, 200);
+        assert_eq!(chart.supply, "M25,125 L75,110");
+        assert_eq!(chart.supply_area, "M25,140 L25,125 L75,110 L75,140 Z");
         assert_eq!(chart.most_sold, 4);
         assert_eq!(
             chart.last,
@@ -507,7 +587,7 @@ mod tests {
             for w in c.windows(2) {
                 prop_assert_eq!(w[1].open, w[0].close);
             }
-            let size = Size { plot_w: 600.0, price_h: 200.0, gap: 8.0, volume_h: 50.0 };
+            let size = Size { plot_w: 600.0, price_h: 200.0, gap: 8.0, supply_h: 40.0, volume_h: 50.0 };
             let chart = chart(&c, Resolution::Hour, size).unwrap();
             for b in &chart.bars {
                 prop_assert!(b.wick_top <= b.body_y + 0.1 && b.body_y >= 0.0);
@@ -517,6 +597,10 @@ mod tests {
                 prop_assert!(b.body_x >= -0.1 && b.body_x + b.body_w <= size.plot_w + 1.0);
             }
             prop_assert!(chart.prices.len() >= 2 && chart.prices.len() <= 7);
+            for point in chart.supply.trim_start_matches('M').split(" L") {
+                let y: f64 = point.split_once(',').unwrap().1.parse().unwrap();
+                prop_assert!(y >= size.supply_top() - 0.1 && y <= size.supply_bottom() + 0.1, "{y}");
+            }
         }
     }
 }

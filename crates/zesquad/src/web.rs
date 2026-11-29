@@ -2558,7 +2558,8 @@ const CHART_SIZE: candles::Size = candles::Size {
     plot_w: 720.0,
     price_h: 260.0,
     gap: 20.0,
-    volume_h: 64.0,
+    supply_h: 56.0,
+    volume_h: 56.0,
 };
 /// Room right of the plot for the price labels, and under it for the times.
 const CHART_LABELS_W: f64 = 76.0;

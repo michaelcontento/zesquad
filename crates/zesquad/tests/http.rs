@@ -3298,6 +3298,8 @@ async fn an_item_has_a_page_with_its_price_as_candles() {
     );
     assert_eq!(picked(&page), ["Europe", "Horde PvP", "Hourly"]);
     let hourly = candles(&page);
+    // Units on sale have a pane of their own, up to the most at one candle.
+    assert!(page.contains(">30 on sale</text>"), "{page}");
     assert_eq!(hourly.len(), 24);
     assert!(
         hourly[12].contains("open 1s · high 4s 50c · low 1s · close 4s 50c"),
@@ -3321,6 +3323,15 @@ async fn an_item_has_a_page_with_its_price_as_candles() {
     .execute(&db)
     .await
     .unwrap();
+    // Its median went as low as 80c and as high as 1s 30c in between.
+    sqlx::query(
+        "UPDATE auction_daily SET low_price = 80, max_price = 130
+         WHERE region = 'eu' AND house = 113 AND day = ? AND item = 2589",
+    )
+    .bind(yesterday.div_euclid(DAY) - 1)
+    .execute(&db)
+    .await
+    .unwrap();
     let (_, page) = app
         .get("/auctions/items/2589?region=eu&house=113&res=day")
         .await;
@@ -3328,7 +3339,7 @@ async fn an_item_has_a_page_with_its_price_as_candles() {
     let daily = candles(&page);
     assert_eq!(daily.len(), 2, "{daily:?}");
     assert!(
-        daily[0].contains("open 1s · high 1s · low 1s · close 1s"),
+        daily[0].contains("open 1s · high 1s 30c · low 80c · close 1s"),
         "{}",
         daily[0]
     );

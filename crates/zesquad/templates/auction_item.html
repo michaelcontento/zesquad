@@ -41,10 +41,10 @@
 </dl>
 
 <section class="panel candles">
-  <h2>Typical price and units sold</h2>
+  <h2>Typical price, units on sale and units sold</h2>
   {%- if let Some(ch) = chart %}
   <svg class="candle-chart" viewBox="0 0 {{ ch.width }} {{ ch.height }}" role="img"
-    aria-label="{{ name }}: the median price per unit as candles over {{ span }}, with units sold under it">
+    aria-label="{{ name }}: the median price per unit as candles over {{ span }}, with units on sale and units sold under it">
     <g class="grid">
       {%- for t in ch.c.prices %}
       <line x1="0" x2="{{ ch.size.plot_w }}" y1="{{ t.pos }}" y2="{{ t.pos }}"/>
@@ -54,9 +54,15 @@
       {%- for t in ch.c.times %}
       <text x="{{ t.pos }}" y="{{ ch.size.bottom() }}" dy="16" text-anchor="middle">{{ t.label }}</text>
       {%- endfor %}
+      <line x1="0" x2="{{ ch.size.plot_w }}" y1="{{ ch.size.supply_bottom() }}" y2="{{ ch.size.supply_bottom() }}"/>
+      <text x="{{ ch.label_x }}" y="{{ ch.size.supply_top() }}" dy="9">{{ ch.c.most_on_sale }} on sale</text>
       {%- if ch.c.most_sold > 0 %}
       <text x="{{ ch.label_x }}" y="{{ ch.size.volume_top() }}" dy="9">{{ ch.c.most_sold }} sold</text>
       {%- endif %}
+    </g>
+    <g class="supply">
+      <path class="area" d="{{ ch.c.supply_area }}"/>
+      <path class="line" d="{{ ch.c.supply }}"/>
     </g>
     <g class="last">
       <line x1="0" x2="{{ ch.size.plot_w }}" y1="{{ ch.c.last.pos }}" y2="{{ ch.c.last.pos }}"/>
@@ -75,7 +81,7 @@
     </g>
     {%- endfor %}
   </svg>
-  <p class="hint">Over {{ span }}. Each candle opens where the one before closed and closes at the last snapshot's median; the wicks reach the highest and lowest median in between (days older than a week only have their median, so no wicks). Hollow green candles closed higher, solid red ones lower. Bars under it are units sold, estimated from auctions gone between hourly dumps. Hover a candle for its figures.</p>
+  <p class="hint">Over {{ span }}. Each candle opens where the one before closed and closes at the last snapshot's median; the wicks reach the highest and lowest median in between. Hollow green candles closed higher, solid red ones lower. Under it, units on sale at each candle's end (a day's average, for days older than a week), then units sold, estimated from auctions gone between hourly dumps. Hover a candle for its figures.</p>
   {%- else %}
   <p class="empty">Nothing collected for this item in this house over {{ span }}.</p>
   {%- endif %}

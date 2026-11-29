@@ -127,8 +127,10 @@ through the houses:
   downloaded or stored. When only one changed, the other is fetched again to make a whole
   snapshot. As a backstop, a snapshot whose fingerprint (from the auction ids) matches the last
   one isn't stored again.
-- Finished UTC days are condensed into `auction_daily`: lowest price, median and highest of the
-  snapshots' medians, average units, number of snapshots. `condensed_through` remembers how far.
+- Finished UTC days are condensed into `auction_daily`: lowest price, the median, lowest and
+  highest of the snapshots' medians, average units, number of snapshots. (The lowest median,
+  `low_price`, is kept since 2026-11-29: days condensed before that whose snapshots were gone
+  have none.) `condensed_through` remembers how far.
 - Snapshots older than seven whole days are deleted, but never before their day is condensed.
 
 - Each stored snapshot is compared with the one before to estimate what sold (see Sales).
@@ -224,11 +226,13 @@ overview's filters.
   weekly (from Monday) over two years. Each opens at the close before, closes at its last
   reading, and its wicks reach the highest and lowest median, the open included. Readings are
   the snapshots as far back as they're kept, then condensed days before that
-  (`db::item_history`, looking the item up by key per day and per snapshot). A condensed day
-  only has its median of medians, so older daily candles have no wicks of their own; a day's
-  `min_price` is the lowest listing, not the lowest median, so it isn't used for one.
-- Under the candles, estimated units sold per candle (see Sales); a candle with nothing
-  compared reads 0.
+  (`db::item_history`, looking the item up by key per day and per snapshot), whose wicks are
+  their lowest and highest median. A day without its lowest median gets no wicks at all, as one
+  only up would read as never lower; its `min_price` is the lowest listing, not the lowest
+  median, so it doesn't stand in.
+- Under the candles, two panes, each on its own scale from zero: units on sale at each
+  candle's last reading (a condensed day's average), as a line, and estimated units sold per
+  candle (see Sales) as bars; a candle with nothing compared reads 0.
 - The chart is SVG drawn on the server like the sparklines, the candles evenly spaced (gaps in
   collecting are left out, like a trading chart), the price levels round numbers just outside
   the range, a dashed line at the last close. Each candle's figures are its `<title>`, so

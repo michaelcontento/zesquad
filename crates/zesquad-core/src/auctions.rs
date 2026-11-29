@@ -365,6 +365,8 @@ pub struct DailyPrices {
     pub min_price: u64,
     /// The median of the snapshots' medians: a typical price that day.
     pub median_price: u64,
+    /// The lowest of the snapshots' medians.
+    pub low_price: u64,
     /// The highest of the snapshots' medians.
     pub max_price: u64,
     /// Units on sale, on average over the snapshots that had the item.
@@ -383,6 +385,7 @@ pub fn daily(item: u32, snapshots: &[ItemPrices]) -> Option<DailyPrices> {
         item,
         min_price: snapshots.iter().map(|s| s.min_price).min()?,
         median_price: medians[(medians.len() - 1) / 2],
+        low_price: *medians.first()?,
         max_price: *medians.last()?,
         quantity: snapshots.iter().map(|s| s.quantity).sum::<u64>() / count,
         snapshots: count,
@@ -546,6 +549,7 @@ mod tests {
                 item: 7,
                 min_price: 80,
                 median_price: 110,
+                low_price: 100,
                 max_price: 120,
                 quantity: 11,
                 snapshots: 3,
