@@ -13,12 +13,14 @@ use zesquad_core::refresh::Status;
 
 use crate::armory::{Client, Lookup};
 use crate::db::{self, Fetched};
-use crate::discord::Discord;
+use crate::discord::{Discord, Stale};
 
 /// Without a wake-up, look for due characters this often.
 const TICK: Duration = Duration::from_secs(60);
 /// Guilds nobody opened for this long stop being refreshed.
 const GUILD_INTEREST: i64 = 7 * 86_400;
+/// How long the sync keeps checking for a character's new render (see `render_waits`).
+const RENDER_PATIENCE: i64 = 2 * 86_400;
 /// How long a join waits for a first fetch that keeps failing before it's posted as text.
 const JOIN_PATIENCE: i64 = 15 * 60;
 /// Pause between characters. With ~6 requests each this stays far below Battle.net's
@@ -90,9 +92,12 @@ impl Syncer {
         Ok(())
     }
 
-    /// Fetches and keeps the character's render when its gear changed or none is kept yet.
-    /// Blizzard redraws it at logout, which is also when new gear shows on the Armory. A
-    /// render that can't be had is skipped; the next gear change tries again.
+    /// Fetches and keeps the character's render when its gear changed, none is kept yet, or
+    /// it's still waiting for one. Blizzard redraws a render some time after logout, so one
+    /// drawn before the login of the session that changed things is the old look: then the
+    /// character waits (`render_waits`) and every refresh asks again, with If-Modified-Since,
+    /// until a new one is drawn or [`RENDER_PATIENCE`] runs out. When it comes, the cards
+    /// posted with the old look get the new one.
     async fn keep_render(
         &self,
         region: Region,
@@ -100,14 +105,73 @@ impl Syncer {
         before: &Profile,
         after: &Profile,
     ) -> anyhow::Result<()> {
+        let now = db::now();
         let has_one = !db::renders(&self.db, region, key).await?.is_empty();
-        if has_one && before.gear == after.gear {
+        let changed = before.gear != after.gear || !has_one;
+        let waiting = db::render_wait(&self.db, region, key).await?;
+        if let Some(wait) = &waiting
+            && !changed
+            && now > wait.until
+        {
+            db::end_render_wait(&self.db, region, key).await?;
             return Ok(());
         }
-        if let Some(png) = self.discord.render(after.render_url.as_deref()).await {
-            db::store_render(&self.db, region, key, after.level, &png).await?;
+        let wait = match (changed, waiting) {
+            (false, None) => return Ok(()),
+            (false, Some(wait)) => wait,
+            // New gear: wanted is a render drawn since this session's login.
+            (true, waiting) => db::RenderWait {
+                since: after.last_login_ms.map_or(0, |ms| ms / 1000),
+                until: now + RENDER_PATIENCE,
+                last_modified: waiting.and_then(|w| w.last_modified),
+            },
+        };
+        let render = self
+            .discord
+            .render(after.render_url.as_deref(), wait.last_modified.as_deref())
+            .await;
+        let Some(render) = render else {
+            // Unchanged or not to be had: still waiting.
+            return db::wait_for_render(&self.db, region, key, &wait).await;
+        };
+        let fresh = render.drawn_at.is_none_or(|at| at >= wait.since);
+        // An old look is only kept when there's nothing better to show.
+        if fresh || !has_one {
+            db::store_render(&self.db, region, key, after.level, &render.png).await?;
         }
-        Ok(())
+        if fresh {
+            for card in db::end_render_wait(&self.db, region, key).await? {
+                if let Err(e) = self
+                    .discord
+                    .edit_picture(
+                        &card.webhook,
+                        &card.message_id,
+                        &card.body,
+                        render.png.clone(),
+                    )
+                    .await
+                {
+                    tracing::info!("discord: {e:#}");
+                }
+            }
+            return Ok(());
+        }
+        let wait = db::RenderWait {
+            last_modified: render.last_modified,
+            ..wait
+        };
+        db::wait_for_render(&self.db, region, key, &wait).await
+    }
+
+    /// Where to remember a card about this character, when its render is behind.
+    async fn stale(&self, region: Region, key: &str) -> anyhow::Result<Option<Stale>> {
+        Ok(db::render_wait(&self.db, region, key)
+            .await?
+            .map(|_| Stale {
+                db: self.db.clone(),
+                region,
+                key: key.to_owned(),
+            }))
     }
 
     /// Posts the characters that joined a squad, once their first fetch is done: a card when
@@ -142,7 +206,8 @@ impl Syncer {
                 discord::joined(&squad.character, &squad.squad_name, link.as_deref()).into()
             };
             db::join_announced(&self.db, join.character_id).await?;
-            self.discord.send(join.squad.webhook, message);
+            let stale = self.stale(join.region, &join.char_key).await?;
+            self.discord.send(join.squad.webhook, message, stale);
         }
         Ok(())
     }
@@ -207,7 +272,8 @@ impl Syncer {
                     version,
                 },
             );
-            self.discord.send(squad.webhook, message);
+            let stale = self.stale(region, key).await?;
+            self.discord.send(squad.webhook, message, stale);
         }
         Ok(())
     }

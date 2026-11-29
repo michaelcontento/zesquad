@@ -75,10 +75,16 @@ item id a character was seen wearing (`db::worn_items`).
 
 Renders are kept the same way, in `armory_renders`: the full-body render cropped to the
 character (see the Discord section), a PNG of about 100 KB, with the level at the time.
-Blizzard serves a character's render at one URL and redraws it at logout, so one not kept is
-gone for good. The sync fetches it when the gear changed or none is kept yet, and keeps it when
-it differs from the last one. A render that can't be had is skipped until the next gear change.
-Discord cards show the newest kept render.
+Blizzard serves a character's render at one URL, so one not kept is gone for good. It redraws
+it some time after logout, not at it: the Armory data can show new gear while the render (on
+Blizzard's own Armory page too) is still the old look. The sync fetches the render when the gear
+changed or none is kept yet. If it was drawn (`Last-Modified`) before the login of the session
+that changed things, it's the old look: it isn't kept (unless there's nothing else to show), and
+the character waits in `render_waits`. Every refresh then asks again with `If-Modified-Since`,
+which costs a 304 while nothing changed, until a new render is drawn or two days pass. A new
+look is kept when it differs from the last one. Discord cards show the newest kept render; one
+posted while the character waits is remembered in `stale_cards` and edited to show the new look
+when it comes (the webhook may edit its own messages, `PATCH .../messages/{id}`).
 
 **TODO:** nothing is ever deleted. Once the tables get big, expire old snapshots (keep, say, the
 last one per level and per week) or move them and the renders to object storage like the auction

@@ -10,6 +10,10 @@ use reqwest::Url;
 use zesquad_core::discord::{self as news, Message, Webhook};
 use zesquad_core::render;
 
+use sqlx::SqlitePool;
+use zesquad_core::Region;
+
+use crate::db;
 use crate::web::{character_path, squad_path};
 
 /// Discord's API host.
@@ -59,12 +63,12 @@ impl Discord {
         Some(format!("{}{path}", base.as_str().trim_end_matches('/')))
     }
 
-    /// Posts a message and waits for Discord to take it.
+    /// Posts a message and waits for Discord to take it. Gives back the message's id.
     ///
     /// # Errors
     ///
     /// When Discord can't be reached or refuses the message; a deleted webhook answers 404.
-    pub async fn post(&self, hook: &Webhook, message: &Message) -> anyhow::Result<()> {
+    pub async fn post(&self, hook: &Webhook, message: &Message) -> anyhow::Result<Option<String>> {
         let path = hook.path();
         let sep = if path.contains('?') { '&' } else { '?' };
         let url = self
@@ -74,53 +78,96 @@ impl Discord {
             .context("webhook URL")?;
         let mut body = message.json();
         body["username"] = "zesquad".into();
-        // No @everyone, @here, role or user pings, whatever a name says.
-        body["allowed_mentions"] = serde_json::json!({ "parse": [] });
-        let request = self.http.post(url);
-        let request = match &message.picture {
-            None => request.json(&body),
-            // A picture goes along as a file, with the JSON beside it.
-            Some(png) => request.multipart(
-                reqwest::multipart::Form::new()
-                    .text("payload_json", body.to_string())
-                    .part(
-                        "files[0]",
-                        reqwest::multipart::Part::bytes(png.clone())
-                            .file_name(news::PICTURE)
-                            .mime_str("image/png")?,
-                    ),
-            ),
-        };
+        let request = with_body(self.http.post(url), body, message.picture.clone())?;
         let response = request
             .send()
             .await
             .with_context(|| format!("posting to Discord {hook}"))?;
         let status = response.status();
         anyhow::ensure!(status.is_success(), "Discord {hook} answered {status}");
+        let posted: serde_json::Value = response.json().await.unwrap_or_default();
+        Ok(posted["id"].as_str().map(str::to_owned))
+    }
+
+    /// Edits a card posted earlier to show a new picture in its corner.
+    ///
+    /// # Errors
+    ///
+    /// When Discord can't be reached or refuses the edit; a deleted message answers 404.
+    pub async fn edit_picture(
+        &self,
+        hook: &Webhook,
+        message_id: &str,
+        body: &serde_json::Value,
+        png: Vec<u8>,
+    ) -> anyhow::Result<()> {
+        let path = hook.message_path(message_id).context("message id")?;
+        let url = self.config.api_url.join(&path).context("webhook URL")?;
+        let request = with_body(
+            self.http.patch(url),
+            news::with_new_picture(body),
+            Some(png),
+        )?;
+        let response = request
+            .send()
+            .await
+            .with_context(|| format!("editing a message of Discord {hook}"))?;
+        let status = response.status();
+        anyhow::ensure!(status.is_success(), "Discord {hook} answered {status}");
         Ok(())
     }
 
     /// A character's render (`profile.render_url`) cropped to the character, for the corner of
-    /// a card. Nothing when there's no render, it isn't on Blizzard's render host, or it can't
-    /// be fetched or cropped; the card shows the avatar then.
-    pub async fn render(&self, url: Option<&str>) -> Option<Vec<u8>> {
+    /// a card, with when Blizzard drew it. `since` is the render's Last-Modified from last time:
+    /// an unchanged render isn't downloaded again. Nothing when there's no render, it isn't on
+    /// Blizzard's render host, it's unchanged, or it can't be fetched or cropped.
+    pub async fn render(&self, url: Option<&str>, since: Option<&str>) -> Option<Render> {
         let path = render::path(url?)?;
         let url = self.config.render_url.join(path).ok()?;
-        let png = match self.download(url).await {
-            Ok(png) => png,
+        let (png, last_modified) = match self.download(url, since).await {
+            Ok(Some(got)) => got,
+            Ok(None) => return None,
             Err(e) => {
                 tracing::info!("character render: {e:#}");
                 return None;
             }
         };
-        tokio::task::spawn_blocking(move || render::crop(&png))
+        let png = tokio::task::spawn_blocking(move || render::crop(&png))
             .await
             .ok()
-            .flatten()
+            .flatten()?;
+        let drawn_at = last_modified
+            .as_deref()
+            .and_then(|lm| httpdate::parse_http_date(lm).ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|d| i64::try_from(d.as_secs()).ok());
+        Some(Render {
+            png,
+            last_modified,
+            drawn_at,
+        })
     }
 
-    async fn download(&self, url: Url) -> anyhow::Result<Vec<u8>> {
-        let mut response = self.http.get(url).send().await?.error_for_status()?;
+    /// The body and Last-Modified header, or nothing when it's unchanged since `since`.
+    async fn download(
+        &self,
+        url: Url,
+        since: Option<&str>,
+    ) -> anyhow::Result<Option<(Vec<u8>, Option<String>)>> {
+        let mut request = self.http.get(url);
+        if let Some(since) = since {
+            request = request.header(reqwest::header::IF_MODIFIED_SINCE, since);
+        }
+        let response = request.send().await?;
+        if response.status() == reqwest::StatusCode::NOT_MODIFIED {
+            return Ok(None);
+        }
+        let mut response = response.error_for_status()?;
+        let last_modified = response
+            .headers()
+            .get(reqwest::header::LAST_MODIFIED)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
         let mut body = Vec::new();
         while let Some(chunk) = response.chunk().await? {
             body.extend_from_slice(&chunk);
@@ -130,16 +177,66 @@ impl Discord {
                 render::MAX_BYTES
             );
         }
-        Ok(body)
+        Ok(Some((body, last_modified)))
     }
 
-    /// Posts in the background, logging a failure.
-    pub fn send(self: &Arc<Self>, hook: Webhook, message: Message) {
+    /// Posts in the background, logging a failure. With `stale`, the card shows a render that's
+    /// behind, so it's remembered to edit when the new one comes (see `stale_cards`).
+    pub fn send(self: &Arc<Self>, hook: Webhook, message: Message, stale: Option<Stale>) {
         let discord = self.clone();
         tokio::spawn(async move {
-            if let Err(e) = discord.post(&hook, &message).await {
-                tracing::warn!("discord: {e:#}");
+            match discord.post(&hook, &message).await {
+                Err(e) => tracing::warn!("discord: {e:#}"),
+                Ok(Some(id)) => {
+                    if let Some(Stale { db, region, key }) = stale
+                        && let Err(e) =
+                            db::remember_stale_card(&db, region, &key, &hook, &id, &message.json())
+                                .await
+                    {
+                        tracing::warn!("discord: {e:#}");
+                    }
+                }
+                Ok(None) => {}
             }
         });
     }
+}
+
+/// A character's render, cropped.
+pub struct Render {
+    pub png: Vec<u8>,
+    /// Blizzard's Last-Modified header, to send back as If-Modified-Since.
+    pub last_modified: Option<String>,
+    /// When Blizzard drew it (Unix seconds), from that header.
+    pub drawn_at: Option<i64>,
+}
+
+/// Where to remember a card posted with a render that's behind.
+pub struct Stale {
+    pub db: SqlitePool,
+    pub region: Region,
+    pub key: String,
+}
+
+/// A request with a message's JSON, and a picture as a file beside it. Mentions are off: no
+/// @everyone, @here, role or user pings, whatever a name says.
+fn with_body(
+    request: reqwest::RequestBuilder,
+    mut body: serde_json::Value,
+    picture: Option<Vec<u8>>,
+) -> anyhow::Result<reqwest::RequestBuilder> {
+    body["allowed_mentions"] = serde_json::json!({ "parse": [] });
+    Ok(match picture {
+        None => request.json(&body),
+        Some(png) => request.multipart(
+            reqwest::multipart::Form::new()
+                .text("payload_json", body.to_string())
+                .part(
+                    "files[0]",
+                    reqwest::multipart::Part::bytes(png)
+                        .file_name(news::PICTURE)
+                        .mime_str("image/png")?,
+                ),
+        ),
+    })
 }

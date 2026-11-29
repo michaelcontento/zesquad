@@ -196,6 +196,13 @@ with made-up values and the `_links` / `href` fields left out:
   Journeyman, 225 Expert, 300 Artisan. Live responses had exactly these four values, for
   primaries and secondaries (checked 2026-11-29).
 
+Renders aren't redrawn at logout. A character logged in at 22:55 UTC, levelled and changed
+weapon, and logged out around 23:05; the Armory data showed it at 23:05, but `main-raw` still
+had `Last-Modified` 18:29 (the session before) at 23:09, with or without a query string, and
+Blizzard's Armory page showed the same old render (2026-11-29). The render host is S3
+(`Server: AmazonS3`), with `Last-Modified` and `ETag` and no `Cache-Control`, and answers
+`If-Modified-Since`.
+
 Item ids are the game's, and Wowhead has a WoW Forever database that uses them:
 `https://www.wowhead.com/forever/item=<id>`. Classic items keep their Classic ids there (3310,
 Barbaric Cloth Vest, is the same on `/classic/` and `/forever/`); items new in Forever, with ids

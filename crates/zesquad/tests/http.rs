@@ -3,14 +3,14 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use axum::Router;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{get, patch, post, put};
 use reqwest::redirect::Policy;
 use tempfile::TempDir;
 use zesquad::Settings;
@@ -24,6 +24,9 @@ const TOKEN: &str = "test-token";
 const KNOWN: &str = "aldric-thornwood";
 
 // ---- fake Battle.net ----
+
+/// An edit of a posted Discord message: its id, the JSON and the picture.
+type Edit = (String, serde_json::Value, Option<Vec<u8>>);
 
 #[derive(Clone, Default)]
 struct Fake {
@@ -56,6 +59,11 @@ struct Fake {
     renders_down: Arc<AtomicBool>,
     /// The character render is another picture (`fixtures/render-2.png`).
     render_changed: Arc<AtomicBool>,
+    /// When Blizzard drew the render (Unix seconds), sent as Last-Modified and compared with
+    /// If-Modified-Since; 0 sends no Last-Modified.
+    render_drawn: Arc<AtomicI64>,
+    /// Edits of posted Discord messages: the message id, the JSON and the picture.
+    discord_edits: Arc<std::sync::Mutex<Vec<Edit>>>,
     /// Guild and roster requests.
     guild_lookups: Arc<AtomicUsize>,
     /// Item lookups, as `namespace/id`.
@@ -116,9 +124,46 @@ async fn fake_discord(
             .into_response();
     }
     let path = format!("/api/webhooks/{id}/{token}?{}", query.unwrap_or_default());
+    let mut posts = fake.discord.lock().unwrap();
     fake.discord_pictures.lock().unwrap().push(picture);
-    fake.discord.lock().unwrap().push((path, body));
-    axum::Json(serde_json::json!({ "id": "1" })).into_response()
+    posts.push((path, body));
+    // Message ids are snowflakes; the nth message posted is 100000000000000000 + n.
+    let id = 100_000_000_000_000_000 + posts.len();
+    axum::Json(serde_json::json!({ "id": id.to_string() })).into_response()
+}
+
+/// Edits one of a webhook's messages.
+async fn fake_discord_edit(
+    State(fake): State<Fake>,
+    Path((_, _, message)): Path<(String, String, String)>,
+    headers: HeaderMap,
+    raw: axum::body::Bytes,
+) -> Response {
+    let content_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    let (body, picture) = match content_type.split_once("boundary=") {
+        Some((_, boundary)) => {
+            let parts = multipart(&raw, boundary);
+            let json = &parts
+                .iter()
+                .find(|(name, _)| name == "payload_json")
+                .unwrap()
+                .1;
+            let file = parts.iter().find(|(name, _)| name == "files[0]");
+            (
+                serde_json::from_slice(json).unwrap(),
+                file.map(|(_, bytes)| bytes.clone()),
+            )
+        }
+        None => (serde_json::from_slice(&raw).unwrap(), None),
+    };
+    fake.discord_edits
+        .lock()
+        .unwrap()
+        .push((message.clone(), body, picture));
+    axum::Json(serde_json::json!({ "id": message })).into_response()
 }
 
 /// The parts of a multipart form, by name: enough of RFC 7578 for what reqwest sends.
@@ -151,9 +196,21 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 }
 
 /// Blizzard's render host: the fixture render for the known character.
-async fn fake_render(State(fake): State<Fake>, Path(file): Path<String>) -> Response {
+async fn fake_render(
+    State(fake): State<Fake>,
+    Path(file): Path<String>,
+    headers: HeaderMap,
+) -> Response {
     if fake.renders_down.load(Ordering::SeqCst) || file != "1-main-raw.png" {
         return StatusCode::NOT_FOUND.into_response();
+    }
+    let drawn = fake.render_drawn.load(Ordering::SeqCst);
+    let drawn_at = std::time::UNIX_EPOCH + Duration::from_secs(drawn.unsigned_abs());
+    let since = headers
+        .get(header::IF_MODIFIED_SINCE)
+        .and_then(|v| httpdate::parse_http_date(v.to_str().ok()?).ok());
+    if drawn > 0 && since.is_some_and(|since| drawn_at <= since) {
+        return StatusCode::NOT_MODIFIED.into_response();
     }
     let file = if fake.render_changed.load(Ordering::SeqCst) {
         "render-2.png"
@@ -165,7 +222,14 @@ async fn fake_render(State(fake): State<Fake>, Path(file): Path<String>) -> Resp
         env!("CARGO_MANIFEST_DIR")
     ))
     .unwrap();
-    ([(header::CONTENT_TYPE, "image/png")], render).into_response()
+    let mut response = ([(header::CONTENT_TYPE, "image/png")], render).into_response();
+    if drawn > 0 {
+        response.headers_mut().insert(
+            header::LAST_MODIFIED,
+            httpdate::fmt_http_date(drawn_at).parse().unwrap(),
+        );
+    }
+    response
 }
 
 impl Fake {
@@ -619,6 +683,10 @@ async fn start_fake() -> (String, Fake) {
         .route("/data/wow/media/item/{id}", get(fake_item_media))
         .route("/bucket/{*path}", put(fake_archive))
         .route("/api/webhooks/{id}/{token}", post(fake_discord))
+        .route(
+            "/api/webhooks/{id}/{token}/messages/{message}",
+            patch(fake_discord_edit),
+        )
         .route("/forever-eu/character/{file}", get(fake_render))
         .with_state(fake.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1685,6 +1753,87 @@ async fn a_squad_sees_nothing_from_before_it_added_a_character() {
         app.get(&format!("{path}/looks/{old_look}")).await.0,
         StatusCode::NOT_FOUND
     );
+}
+
+#[tokio::test]
+async fn cards_get_the_new_look_once_blizzard_draws_it() {
+    let app = app(true).await;
+    let squad = app.squad("Raiders").await;
+    let url = format!("https://discord.com/api/webhooks/{WEBHOOK_ID}/{WEBHOOK_TOKEN}");
+    app.post(&format!("{squad}/discord"), &[("webhook", url.as_str())])
+        .await;
+    app.add(&squad, "Aldric-Thornwood", "").await;
+    let page = app.wait_for(&squad, "Level 26").await;
+    let member = member_id(&page, 0);
+    app.discord_messages(2).await;
+    // The fixture character logged in at 1794955893.
+    let login = 1_794_955_893;
+
+    // Level and gear show up, but the render is still the one drawn before this session.
+    app.fake.render_drawn.store(login - 3600, Ordering::SeqCst);
+    app.fake.render_changed.store(true, Ordering::SeqCst);
+    app.fake.level.store(27, Ordering::SeqCst);
+    app.fake.gear.lock().unwrap().push(equipped(
+        9001,
+        "Gloves of the Quiet Lantern",
+        "Hands",
+        "rare",
+    ));
+    app.post(&format!("{squad}/characters/{member}/refresh"), &[])
+        .await;
+    assert_eq!(
+        app.discord_messages(3).await[2],
+        "Aldric Thornwood reached level 27"
+    );
+    // The card shows the last look kept, and the old render isn't kept as a new look.
+    assert_eq!(app.fake.discord_picture(2), Some(cropped_render()));
+    let looks = || async {
+        let n: i64 = sqlx::query_scalar("SELECT count(*) FROM armory_renders")
+            .fetch_one(&app.db().await)
+            .await
+            .unwrap();
+        n
+    };
+    assert_eq!(looks().await, 1);
+
+    // Still the old one on the next refresh: nothing to edit.
+    app.refresh_quietly(&squad, &member).await;
+    assert_eq!(app.fake.discord_edits.lock().unwrap().len(), 0);
+
+    // Blizzard draws the new one: it's kept, and the card is edited to show it.
+    app.fake.render_drawn.store(login + 600, Ordering::SeqCst);
+    app.refresh_quietly(&squad, &member).await;
+    assert_eq!(looks().await, 2);
+    for _ in 0..100 {
+        if !app.fake.discord_edits.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let edits = app.fake.discord_edits.lock().unwrap().clone();
+    assert_eq!(edits.len(), 1, "{edits:?}");
+    let (message, body, picture) = &edits[0];
+    assert_eq!(message, "100000000000000003", "the level card");
+    assert_eq!(
+        body["embeds"][0]["title"],
+        "Aldric Thornwood reached level 27"
+    );
+    assert_eq!(
+        body["embeds"][0]["thumbnail"]["url"],
+        "attachment://render.png"
+    );
+    let new_look = zesquad_core::render::crop(
+        &std::fs::read(format!(
+            "{}/../zesquad-core/fixtures/render-2.png",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap(),
+    );
+    assert_eq!(picture, &new_look);
+
+    // Once is enough.
+    app.refresh_quietly(&squad, &member).await;
+    assert_eq!(app.fake.discord_edits.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]

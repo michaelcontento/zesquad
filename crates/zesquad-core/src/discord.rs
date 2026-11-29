@@ -113,6 +113,24 @@ impl Webhook {
         format!("/api/webhooks/{}/{}{thread}", self.id, self.token)
     }
 
+    /// Where one of the webhook's own messages is edited:
+    /// `/api/webhooks/<id>/<token>/messages/<message>`, with the thread. Nothing for a message
+    /// id that isn't one.
+    #[must_use]
+    pub fn message_path(&self, message_id: &str) -> Option<String> {
+        if !is_snowflake(message_id) {
+            return None;
+        }
+        let thread = self
+            .thread
+            .as_deref()
+            .map_or_else(String::new, |t| format!("?thread_id={t}"));
+        Some(format!(
+            "/api/webhooks/{}/{}/messages/{message_id}{thread}",
+            self.id, self.token
+        ))
+    }
+
     /// Enough to recognise the webhook without giving away its token: the end of its id.
     #[must_use]
     pub fn hint(&self) -> String {
@@ -266,6 +284,18 @@ pub struct Message {
 
 /// The file name a message's picture is uploaded as.
 pub const PICTURE: &str = "render.png";
+
+/// A card's JSON (as [`Message::json`] made it) changed to show a new [`PICTURE`] in its
+/// corner, for editing the posted message: the attachments listed replace the old ones.
+#[must_use]
+pub fn with_new_picture(body: &Value) -> Value {
+    let mut body = body.clone();
+    if let Some(embed) = body["embeds"].get_mut(0) {
+        embed["thumbnail"] = json!({ "url": format!("attachment://{PICTURE}") });
+    }
+    body["attachments"] = json!([{ "id": 0, "filename": PICTURE }]);
+    body
+}
 
 impl From<String> for Message {
     fn from(content: String) -> Self {
@@ -962,6 +992,31 @@ mod tests {
             format!("/api/webhooks/{ID}/{TOKEN}?thread_id=42")
         );
         assert_eq!(Webhook::from_path(&thread.path()), Ok(thread));
+    }
+
+    #[test]
+    fn edits_go_to_the_message() {
+        let hook = Webhook::parse(
+            "https://discord.com/api/webhooks/123456789012345678/tok-en_1?thread_id=223456789012345678",
+        )
+        .unwrap();
+        assert_eq!(
+            hook.message_path("323456789012345678").as_deref(),
+            Some(
+                "/api/webhooks/123456789012345678/tok-en_1/messages/323456789012345678\
+                 ?thread_id=223456789012345678"
+            )
+        );
+        assert_eq!(hook.message_path("../x"), None);
+        let body =
+            json!({ "embeds": [{ "title": "t", "thumbnail": { "url": "https://a/b.jpg" } }] });
+        assert_eq!(
+            with_new_picture(&body),
+            json!({
+                "embeds": [{ "title": "t", "thumbnail": { "url": "attachment://render.png" } }],
+                "attachments": [{ "id": 0, "filename": "render.png" }],
+            })
+        );
     }
 
     #[test]

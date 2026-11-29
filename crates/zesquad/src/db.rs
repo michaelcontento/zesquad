@@ -410,6 +410,137 @@ pub async fn store_render(
     Ok(())
 }
 
+/// A character whose render is behind (see `render_waits`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenderWait {
+    pub since: i64,
+    pub until: i64,
+    pub last_modified: Option<String>,
+}
+
+/// # Errors
+///
+/// On database errors.
+pub async fn render_wait(
+    db: &SqlitePool,
+    region: Region,
+    key: &str,
+) -> anyhow::Result<Option<RenderWait>> {
+    let row: Option<(i64, i64, Option<String>)> = sqlx::query_as(
+        "SELECT since, until, last_modified FROM render_waits WHERE region = ? AND char_key = ?",
+    )
+    .bind(region.as_str())
+    .bind(key)
+    .fetch_optional(db)
+    .await?;
+    Ok(row.map(|(since, until, last_modified)| RenderWait {
+        since,
+        until,
+        last_modified,
+    }))
+}
+
+/// Starts or updates a character's wait for its render.
+///
+/// # Errors
+///
+/// On database errors.
+pub async fn wait_for_render(
+    db: &SqlitePool,
+    region: Region,
+    key: &str,
+    wait: &RenderWait,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        "INSERT INTO render_waits (region, char_key, since, until, last_modified)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (region, char_key) DO UPDATE SET
+             since = excluded.since, until = excluded.until,
+             last_modified = excluded.last_modified",
+    )
+    .bind(region.as_str())
+    .bind(key)
+    .bind(wait.since)
+    .bind(wait.until)
+    .bind(wait.last_modified.as_deref())
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Ends a character's wait for its render, handing back the cards to edit (all of them when
+/// the render came, to be dropped when it gave up).
+///
+/// # Errors
+///
+/// On database errors.
+pub async fn end_render_wait(
+    db: &SqlitePool,
+    region: Region,
+    key: &str,
+) -> anyhow::Result<Vec<StaleCard>> {
+    let mut tx = begin_write(db).await?;
+    sqlx::query("DELETE FROM render_waits WHERE region = ? AND char_key = ?")
+        .bind(region.as_str())
+        .bind(key)
+        .execute(&mut *tx)
+        .await?;
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "DELETE FROM stale_cards WHERE region = ? AND char_key = ?
+         RETURNING webhook, message_id, body",
+    )
+    .bind(region.as_str())
+    .bind(key)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(webhook, message_id, body)| {
+            Some(StaleCard {
+                webhook: Webhook::from_path(&webhook).ok()?,
+                message_id,
+                body: serde_json::from_str(&body).ok()?,
+            })
+        })
+        .collect())
+}
+
+/// A Discord card posted with a render that was behind.
+pub struct StaleCard {
+    pub webhook: Webhook,
+    pub message_id: String,
+    /// The JSON it was posted with.
+    pub body: Value,
+}
+
+/// Remembers a card posted while the character's render was behind.
+///
+/// # Errors
+///
+/// On database errors.
+pub async fn remember_stale_card(
+    db: &SqlitePool,
+    region: Region,
+    key: &str,
+    webhook: &Webhook,
+    message_id: &str,
+    body: &Value,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        "INSERT INTO stale_cards (region, char_key, webhook, message_id, body)
+         VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(region.as_str())
+    .bind(key)
+    .bind(webhook.path())
+    .bind(message_id)
+    .bind(body.to_string())
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// A kept render, without its picture.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Render {
