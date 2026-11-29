@@ -310,10 +310,43 @@ a.guild:hover { color: var(--text); }
 .overview-list .table-wrap { margin: 0; }
 .data.market { font-size: .85rem; }
 .data.market th, .data.market td { padding: .35rem .5rem; }
-.data.market th a { color: inherit; text-decoration: none; }
-.data.market th a:hover { text-decoration: underline; }
+.data.market th a, .prices th a { color: inherit; text-decoration: none; }
+.data.market th a:hover, .prices th a:hover { text-decoration: underline; }
 .data td.up { color: var(--up); font-weight: 600; }
 .data td.down { color: var(--danger); font-weight: 600; }
+
+/* An item's page: its name, figures, a candle chart of its price and what's on sale where. */
+.item-head { display: flex; gap: .9rem; align-items: center; margin: .5rem 0 1rem; }
+.item-head h1 { margin: 0; line-height: 1.2; }
+.item-head .line.sub a { color: var(--muted); }
+.item-icon.big { width: 40px; height: 40px; border-width: 2px; border-radius: 6px; }
+.stats {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: .5rem; margin: 0 0 1rem;
+}
+.stat-tile { background: var(--card); border: 1px solid var(--line); border-radius: .6rem; padding: .5rem .75rem; }
+.stat-tile dt { color: var(--muted); font-size: .72rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.stat-tile dd { margin: .1rem 0 0; font-size: 1.1rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.stat-tile dd.up { color: var(--up); }
+.stat-tile dd.down { color: var(--danger); }
+.panel.candles { padding: 1rem; }
+.candle-chart { display: block; width: 100%; height: auto; overflow: visible; }
+.candle-chart text { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.candle-chart .grid line { stroke: var(--line); stroke-width: 1; }
+.candle-chart .last line { stroke: var(--accent); stroke-width: 1; stroke-dasharray: 3 3; }
+.candle-chart .last rect { fill: var(--accent); }
+.candle-chart .last text { fill: var(--accent-text); font-weight: 600; }
+.candle-chart .bar { --c: var(--up); }
+.candle-chart .bar.down { --c: var(--danger); }
+.candle-chart .bar line { stroke: var(--c); stroke-width: 1.2; }
+.candle-chart .bar .body { fill: var(--card); stroke: var(--c); stroke-width: 1.2; }
+.candle-chart .bar.down .body { fill: var(--c); }
+.candle-chart .bar .vol { fill: color-mix(in srgb, var(--c) 45%, transparent); }
+.candle-chart .slot { fill: transparent; }
+.candle-chart .bar:hover .slot { fill: color-mix(in srgb, var(--text) 7%, transparent); }
+h2.section { font-size: 1.1rem; margin: 1.5rem 0 .25rem; }
+.houses-now th a { color: inherit; text-decoration: none; }
+.houses-now th a:hover { text-decoration: underline; }
+.houses-now tr.on th, .houses-now tr.on td { background: color-mix(in srgb, var(--accent) 10%, var(--card)); }
 
 /* A character's page: header, character sheet around the render, bars, history. */
 .crumbs { margin: 1rem 0 .5rem; color: var(--muted); font-size: .9rem; }

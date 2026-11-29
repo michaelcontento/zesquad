@@ -2471,6 +2471,152 @@ pub async fn price_series(
         .collect())
 }
 
+// ---- one item's history ----
+
+/// One item's prices and sales in a house since `since`, for its chart.
+#[derive(Debug, Default)]
+pub struct ItemHistory {
+    /// Each condensed day, then each snapshot after them, oldest first.
+    pub readings: Vec<zesquad_core::candles::Reading>,
+    /// Units sold: each condensed day's at its start, then each snapshot's.
+    pub sales: Vec<(i64, u64)>,
+}
+
+/// `item`'s history in a house since `since`: snapshots as far back as they're kept,
+/// condensed days before that. Looks the item up by key in each day and each snapshot, like
+/// [`price_ranges`], rather than scanning every item.
+///
+/// # Errors
+///
+/// On database errors.
+pub async fn item_history(
+    db: &SqlitePool,
+    region: Region,
+    house: u32,
+    item: u32,
+    since: i64,
+) -> anyhow::Result<ItemHistory> {
+    use zesquad_core::candles::Reading;
+    let (first_snapshot,): (Option<i64>,) = sqlx::query_as(
+        "SELECT MIN(at) FROM auction_snapshot_times WHERE region = ? AND house = ? AND at >= ?",
+    )
+    .bind(region.as_str())
+    .bind(house)
+    .bind(since)
+    .fetch_one(db)
+    .await?;
+    // Days before the first snapshot's come condensed; that day itself may be partly pruned,
+    // but its snapshots are the finer record.
+    let last_day = first_snapshot.map_or(i64::MAX, |at| auctions::day(at) - 1);
+    let last_day = condensed_through(db, region, house)
+        .await?
+        .map_or(i64::MIN, |t| t.min(last_day));
+    let first_day = auctions::day(since);
+    let mut history = ItemHistory::default();
+    let mut push = |(at, median, lowest, quantity, sold): (i64, i64, i64, i64, Option<i64>)| {
+        history.readings.push(Reading {
+            at,
+            median: uint(median),
+            lowest: uint(lowest),
+            quantity: uint(quantity),
+        });
+        if let Some(sold) = sold {
+            history.sales.push((at, uint(sold)));
+        }
+    };
+    if last_day >= first_day {
+        let rows: Vec<(i64, i64, i64, i64, Option<i64>)> = sqlx::query_as(
+            "WITH RECURSIVE days(day) AS (SELECT ?1 UNION ALL SELECT day + 1 FROM days WHERE day < ?2)
+             SELECT d.day * 86400, d.median_price, d.min_price, d.quantity, s.sold
+             FROM days
+             JOIN auction_daily d ON d.region = ?3 AND d.house = ?4 AND d.day = days.day AND d.item = ?5
+             LEFT JOIN auction_daily_sales s
+               ON s.region = d.region AND s.house = d.house AND s.day = d.day AND s.item = d.item
+             ORDER BY d.day",
+        )
+        .bind(first_day)
+        .bind(last_day)
+        .bind(region.as_str())
+        .bind(house)
+        .bind(item)
+        .fetch_all(db)
+        .await?;
+        rows.into_iter().for_each(&mut push);
+    }
+    if let Some(from) = first_snapshot {
+        let rows: Vec<(i64, i64, i64, i64, Option<i64>)> = sqlx::query_as(
+            "SELECT t.at, s.median_price, s.min_price, s.quantity, x.sold
+             FROM auction_snapshot_times t
+             JOIN auction_snapshots s
+               ON s.region = t.region AND s.house = t.house AND s.at = t.at AND s.item = ?1
+             LEFT JOIN auction_sales x
+               ON x.region = t.region AND x.house = t.house AND x.at = t.at AND x.item = ?1
+             WHERE t.region = ?2 AND t.house = ?3 AND t.at >= ?4
+             ORDER BY t.at",
+        )
+        .bind(item)
+        .bind(region.as_str())
+        .bind(house)
+        .bind(from)
+        .fetch_all(db)
+        .await?;
+        rows.into_iter().for_each(&mut push);
+    }
+    Ok(history)
+}
+
+/// `item`'s prices in a house's latest snapshot, and when that was; `None` when it isn't on
+/// sale there now (or nothing was collected).
+///
+/// # Errors
+///
+/// On database errors.
+pub async fn item_now(
+    db: &SqlitePool,
+    region: Region,
+    house: u32,
+    item: u32,
+) -> anyhow::Result<Option<(i64, auctions::ItemPrices)>> {
+    let Some(at) = latest_snapshot_at(db, region, house).await? else {
+        return Ok(None);
+    };
+    let row: Option<(i64, i64, i64, i64)> = sqlx::query_as(
+        "SELECT min_price, median_price, quantity, auctions FROM auction_snapshots
+         WHERE region = ? AND house = ? AND at = ? AND item = ?",
+    )
+    .bind(region.as_str())
+    .bind(house)
+    .bind(at)
+    .bind(item)
+    .fetch_optional(db)
+    .await?;
+    Ok(row.map(|(min, median, quantity, n)| {
+        (
+            at,
+            auctions::ItemPrices {
+                item,
+                min_price: uint(min),
+                median_price: uint(median),
+                quantity: uint(quantity),
+                auctions: uint(n),
+            },
+        )
+    }))
+}
+
+/// Whether `item` was ever seen at an auction house (every item seen gets a row).
+///
+/// # Errors
+///
+/// On database errors.
+pub async fn item_seen(db: &SqlitePool, item: u32) -> anyhow::Result<bool> {
+    let row: Option<(i64,)> = sqlx::query_as("SELECT 1 FROM items WHERE id = ?")
+        .bind(item)
+        .fetch_optional(db)
+        .await?;
+    Ok(row.is_some())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

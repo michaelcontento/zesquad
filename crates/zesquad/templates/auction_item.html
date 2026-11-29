@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}{{ name }} · Auction house · zesquad{% endblock %}
+
+{#- Money as the game shows it, like the auction page's. -#}
+{%- macro coins(m) -%}
+<span class="money">
+{%- for (n, coin, letter) in m.coins() %}{% if !loop.first %} {% endif %}<span class="coin {{ coin }}">{{ n }}<span class="visually-hidden">{{ letter }}</span></span>{% endfor -%}
+</span>
+{%- endmacro -%}
+
+{% block content %}
+<p class="crumbs"><a href="/auctions">Auction house</a> › {{ name }}</p>
+
+<section class="item-head">
+  <img class="item-icon big{% if !quality.is_empty() %} q-{{ quality }}{% endif %}" src="{{ icon }}" width="40" height="40" alt="">
+  <div class="grow">
+    <h1{% if !quality.is_empty() %} class="q-{{ quality }}"{% endif %}>{{ name }}</h1>
+    <p class="line sub">{{ place }}
+      {%- if let Some(v) = vendor %} · vendor {% call coins(v) %}{% endcall %}{% endif %}
+      · <a href="{{ wowhead }}" target="_blank" rel="external noopener">Wowhead<span aria-hidden="true"> ↗</span></a></p>
+  </div>
+</section>
+
+<div id="item-view">
+<div class="overview-filters">
+  {%- for f in filters %}
+  <nav class="segmented" aria-label="{{ f.label }}">
+    <span class="segmented-label">{{ f.label }}</span>
+    {%- for c in f.choices %}
+    <a href="{{ c.href }}" class="segment{% if c.on %} on{% endif %}"{% if c.on %} aria-current="page"{% endif %}
+      hx-get="{{ c.href }}" hx-select="#item-view" hx-target="#item-view" hx-swap="outerHTML" hx-push-url="true">{{ c.label }}</a>
+    {%- endfor %}
+  </nav>
+  {%- endfor %}
+</div>
+
+<dl class="stats">
+  {%- for s in stats %}
+  <div class="stat-tile"><dt>{{ s.label }}</dt><dd{% if !s.class.is_empty() %} class="{{ s.class }}"{% endif %}>{% if let Some(m) = s.money %}{% call coins(m) %}{% endcall %}{% else %}{{ s.text }}{% endif %}</dd></div>
+  {%- endfor %}
+</dl>
+
+<section class="panel candles">
+  <h2>Typical price and units sold</h2>
+  {%- if let Some(ch) = chart %}
+  <svg class="candle-chart" viewBox="0 0 {{ ch.width }} {{ ch.height }}" role="img"
+    aria-label="{{ name }}: the median price per unit as candles over {{ span }}, with units sold under it">
+    <g class="grid">
+      {%- for t in ch.c.prices %}
+      <line x1="0" x2="{{ ch.size.plot_w }}" y1="{{ t.pos }}" y2="{{ t.pos }}"/>
+      <text x="{{ ch.label_x }}" y="{{ t.pos }}" dy="4">{{ t.label }}</text>
+      {%- endfor %}
+      <line x1="0" x2="{{ ch.size.plot_w }}" y1="{{ ch.size.bottom() }}" y2="{{ ch.size.bottom() }}"/>
+      {%- for t in ch.c.times %}
+      <text x="{{ t.pos }}" y="{{ ch.size.bottom() }}" dy="16" text-anchor="middle">{{ t.label }}</text>
+      {%- endfor %}
+      {%- if ch.c.most_sold > 0 %}
+      <text x="{{ ch.label_x }}" y="{{ ch.size.volume_top() }}" dy="9">{{ ch.c.most_sold }} sold</text>
+      {%- endif %}
+    </g>
+    <g class="last">
+      <line x1="0" x2="{{ ch.size.plot_w }}" y1="{{ ch.c.last.pos }}" y2="{{ ch.c.last.pos }}"/>
+      <rect x="{{ ch.size.plot_w }}" y="{{ ch.c.last.pos - 9.0 }}" width="{{ ch.width - ch.size.plot_w }}" height="18" rx="3"/>
+      <text x="{{ ch.label_x }}" y="{{ ch.c.last.pos }}" dy="4">{{ ch.c.last.label }}</text>
+    </g>
+    {%- for (b, tip) in ch.c.bars.iter().zip(ch.tips.iter()) %}
+    <g class="bar {% if b.up %}up{% else %}down{% endif %}">
+      <title>{{ tip }}</title>
+      <rect class="slot" x="{{ b.slot_x }}" y="0" width="{{ b.slot_w }}" height="{{ ch.size.bottom() }}"/>
+      <line x1="{{ b.x }}" x2="{{ b.x }}" y1="{{ b.wick_top }}" y2="{{ b.wick_bottom }}"/>
+      <rect class="body" x="{{ b.body_x }}" y="{{ b.body_y }}" width="{{ b.body_w }}" height="{{ b.body_h }}"/>
+      {%- if b.vol_h > 0.0 %}
+      <rect class="vol" x="{{ b.body_x }}" y="{{ b.vol_y }}" width="{{ b.body_w }}" height="{{ b.vol_h }}"/>
+      {%- endif %}
+    </g>
+    {%- endfor %}
+  </svg>
+  <p class="hint">Over {{ span }}. Each candle opens where the one before closed and closes at the last snapshot's median; the wicks reach the highest and lowest median in between (days older than a week only have their median, so no wicks). Hollow green candles closed higher, solid red ones lower. Bars under it are units sold, estimated from auctions gone between hourly dumps. Hover a candle for its figures.</p>
+  {%- else %}
+  <p class="empty">Nothing collected for this item in this house over {{ span }}.</p>
+  {%- endif %}
+</section>
+
+<h2 class="section">In every house now</h2>
+<div class="table-wrap">
+<table class="data houses-now">
+  <thead>
+    <tr><th>House</th><th class="num">Price now</th><th class="num">Lowest listing</th><th class="num">On sale</th></tr>
+  </thead>
+  <tbody>
+    {%- for h in houses %}
+    <tr{% if h.on %} class="on"{% endif %}>
+      <th scope="row"><a href="{{ h.href }}"{% if h.on %} aria-current="page"{% endif %}>{{ h.region }} <span class="faction-{{ h.faction }}">{{ h.label }}</span></a></th>
+      {%- if let Some((price, lowest, units)) = h.now %}
+      <td class="num">{% call coins(price) %}{% endcall %}</td>
+      <td class="num">{% call coins(lowest) %}{% endcall %}</td>
+      <td class="num">{{ units }}</td>
+      {%- else %}
+      <td class="num" colspan="3"><span class="sub">not on sale</span></td>
+      {%- endif %}
+    </tr>
+    {%- endfor %}
+  </tbody>
+</table>
+</div>
+</div>
+{% endblock %}

@@ -3105,8 +3105,9 @@ async fn items_can_be_searched_by_name_on_the_auction_page() {
         rows(page)
             .iter()
             .map(|cell| {
+                // The name links to the item's page; small print follows it.
                 let name = &cell[cell.find(r#"class="item-text">"#).unwrap() + 18..];
-                name[..name.find('<').unwrap_or(name.len())].to_owned()
+                text(&name[..name.find(r#"<span class="sub""#).unwrap_or(name.len())])
             })
             .collect()
     };
@@ -3152,7 +3153,7 @@ async fn items_can_be_searched_by_name_on_the_auction_page() {
     let (_, page) = app.get("/auctions?q=light").await;
     assert_eq!(row_names(&page), ["Light Leather", "Light Leather"]);
     assert!(page.contains(
-        r#"<th scope="row" class="q-common"><span class="item"><img class="item-icon" src="https://render.worldofwarcraft.com/forever-eu/icons/36/134252.jpg" width="18" height="18" alt="" loading="lazy"><span class="item-text">Light Leather<span class="sub">vendor <span class="money"><span class="coin copper">15<span class="visually-hidden">c</span></span></span></span></span></span></th>"#
+        r#"<th scope="row" class="q-common"><span class="item"><img class="item-icon" src="https://render.worldofwarcraft.com/forever-eu/icons/36/134252.jpg" width="18" height="18" alt="" loading="lazy"><span class="item-text"><a href="/auctions/items/2318?region=eu">Light Leather</a><span class="sub">vendor <span class="money"><span class="coin copper">15<span class="visually-hidden">c</span></span></span></span></span></span></th>"#
     ));
     assert!(page.contains(r#"<span class="coin copper">45<span"#));
 
@@ -3233,8 +3234,8 @@ async fn the_auction_overview_shows_moves_gaps_bargains_and_big_markets() {
         "biggest: {}",
         rows[4]
     );
-    // Names search for the item.
-    assert!(page.contains(r#"<a href="/auctions?q=Made-up%20Item%202589">"#));
+    // Names link to the item's page.
+    assert!(page.contains(r#"<a href="/auctions/items/2589?region=eu">"#));
 
     // Americas has no whole days yet, but has bargains of its own.
     let (_, page) = app.get("/auctions?region=us").await;
@@ -3252,6 +3253,101 @@ async fn the_auction_overview_shows_moves_gaps_bargains_and_big_markets() {
     let (status, page) = app.get("/auctions?region=kr").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(picked(&page)[0], "Europe");
+}
+
+#[tokio::test]
+async fn an_item_has_a_page_with_its_price_as_candles() {
+    use zesquad_core::auctions::DAY;
+    let app = app_with_auctions(true, None, true).await;
+    app.wait_for("/auctions", "1 in neither, 5 with icons.")
+        .await;
+    let db = app.db().await;
+    seed_overview(&db).await;
+    // An hour into yesterday, 7 of 2589 sold in Horde PvP.
+    let yesterday = zesquad::db::now().div_euclid(DAY) * DAY - DAY;
+    sqlx::query(
+        "INSERT INTO auction_sales (region, house, at, item, sold, value)
+         VALUES ('eu', 113, ?, 2589, 7, 3150)",
+    )
+    .bind(yesterday + 3_600)
+    .execute(&db)
+    .await
+    .unwrap();
+    let candles = |page: &str| -> Vec<String> {
+        page.split("<g class=\"bar ")
+            .skip(1)
+            .map(|g| {
+                let t = &g[g.find("<title>").unwrap() + 7..];
+                t[..t.find("</title>").unwrap()].to_owned()
+            })
+            .collect()
+    };
+
+    // The overview and a search link to it, in their region.
+    let (_, page) = app.get("/auctions").await;
+    assert!(page.contains(r#"<a href="/auctions/items/2589?region=eu">Made-up Item 2589</a>"#));
+    let (_, page) = app.get("/auctions?q=light").await;
+    assert!(page.contains(r#"<a href="/auctions/items/2318?region=us">Light Leather</a>"#));
+
+    // Hourly by default: a candle per snapshot over the week, each opening at the close before.
+    let (status, page) = app.get("/auctions/items/2589?region=eu&house=113").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        page.contains(r#"<h1 class="q-common">Made-up Item 2589</h1>"#),
+        "{page}"
+    );
+    assert_eq!(picked(&page), ["Europe", "Horde PvP", "Hourly"]);
+    let hourly = candles(&page);
+    assert_eq!(hourly.len(), 24);
+    assert!(
+        hourly[12].contains("open 1s · high 4s 50c · low 1s · close 4s 50c"),
+        "{}",
+        hourly[12]
+    );
+    assert!(hourly[13].contains("7 sold"), "{}", hourly[13]);
+    // 4s 50c now, against 1s a day before.
+    let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        squash(&text(&page)).contains("24 hours×4.5"),
+        "{}",
+        text(&page)
+    );
+
+    // Daily, the first day comes from its condensed prices once its snapshots are gone.
+    sqlx::query(
+        "DELETE FROM auction_snapshot_times WHERE region = 'eu' AND house = 113 AND at < ?",
+    )
+    .bind(yesterday)
+    .execute(&db)
+    .await
+    .unwrap();
+    let (_, page) = app
+        .get("/auctions/items/2589?region=eu&house=113&res=day")
+        .await;
+    assert_eq!(picked(&page), ["Europe", "Horde PvP", "Daily"]);
+    let daily = candles(&page);
+    assert_eq!(daily.len(), 2, "{daily:?}");
+    assert!(
+        daily[0].contains("open 1s · high 1s · low 1s · close 1s"),
+        "{}",
+        daily[0]
+    );
+    assert!(
+        daily[1].contains("open 1s · high 4s 50c · low 1s · close 4s 50c"),
+        "{}",
+        daily[1]
+    );
+    assert!(daily[1].contains("7 sold"), "{}", daily[1]);
+
+    // Without a house, the region's with the most on sale; every house is listed with its
+    // price now and links to its chart.
+    let (_, page) = app.get("/auctions/items/2589?res=week").await;
+    assert_eq!(picked(&page)[2], "Weekly");
+    assert!(page.contains(r#"href="/auctions/items/2589?region=us&#38;house=110&#38;res=week""#));
+
+    // An item never seen isn't there.
+    let (status, _) = app.get("/auctions/items/999999").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

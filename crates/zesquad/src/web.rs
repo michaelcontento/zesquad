@@ -18,6 +18,7 @@ use tokio::sync::Notify;
 use zesquad_core::access::{self, Action, Role, Visibility};
 use zesquad_core::armory::Profile;
 use zesquad_core::auctions::{self, Money};
+use zesquad_core::candles;
 use zesquad_core::discord::Webhook;
 use zesquad_core::guild::{self, Slug, Sort as GuildSort};
 use zesquad_core::items;
@@ -71,6 +72,7 @@ pub fn router(state: AppState) -> Router {
     let protected = Router::new()
         .route("/", get(index))
         .route("/auctions", get(auctions_page))
+        .route("/auctions/items/{item}", get(item_page))
         .route("/g/{region}/{slug}", get(guild_page))
         .route("/auth/login", get(start_login))
         .route("/auth/callback", get(finish_login))
@@ -2296,6 +2298,8 @@ struct RegionPrices {
 
 struct PriceRow {
     name: String,
+    /// The item's page, on this region.
+    link: String,
     /// For the `q-<quality>` class; empty when unknown.
     quality: String,
     /// Its icon's URL; the unknown item's when it has none.
@@ -2390,6 +2394,7 @@ async fn auctions_page(
                     .iter()
                     .map(|f| PriceRow {
                         name: f.name.clone(),
+                        link: format!("/auctions/items/{}?region={}", f.id, house.region.as_str()),
                         quality: items::quality_class(&f.quality),
                         icon: items::icon_url(f.icon, ICON_SIZE),
                         vendor: f.vendor().map(Money::from_copper),
@@ -2471,6 +2476,342 @@ fn price_cell(
                 format!("≈{n}")
             }
         }),
+    })
+}
+
+// ---- one item ----
+
+#[derive(Template, WebTemplate)]
+#[template(path = "auction_item.html")]
+struct ItemPage {
+    nav: Nav,
+    name: String,
+    /// For the `q-<quality>` class; empty when unknown.
+    quality: String,
+    icon: String,
+    vendor: Option<Money>,
+    wowhead: String,
+    /// The house shown, for people: `Europe · Horde PvP`.
+    place: String,
+    /// Region, house and resolution, each a row of choices.
+    filters: Vec<ItemFilter>,
+    stats: Vec<Stat>,
+    chart: Option<ItemChart>,
+    /// What the chart covers, for people.
+    span: String,
+    /// The item now in every house followed.
+    houses: Vec<HouseNow>,
+}
+
+/// A row of choices, like the overview's [`Filter`] but with labels made on the fly.
+struct ItemFilter {
+    label: &'static str,
+    choices: Vec<ItemChoice>,
+}
+
+struct ItemChoice {
+    label: String,
+    href: String,
+    on: bool,
+}
+
+/// A figure above the chart.
+struct Stat {
+    label: &'static str,
+    money: Option<Money>,
+    text: String,
+    /// `up`, `down` or empty.
+    class: &'static str,
+}
+
+/// The candles laid out, with what the page needs to draw them.
+struct ItemChart {
+    c: candles::Chart,
+    size: candles::Size,
+    /// The whole drawing, the labels included.
+    width: f64,
+    height: f64,
+    /// Where the price labels start, right of the plot.
+    label_x: f64,
+    /// Each candle's tooltip, in the bars' order.
+    tips: Vec<String>,
+}
+
+struct HouseNow {
+    region: &'static str,
+    label: String,
+    faction: &'static str,
+    href: String,
+    on: bool,
+    /// Its median, lowest listing and units on sale; `None` when none are.
+    now: Option<(Money, Money, u64)>,
+}
+
+#[derive(Deserialize)]
+struct ItemQuery {
+    region: Option<String>,
+    house: Option<u32>,
+    res: Option<String>,
+}
+
+const CHART_SIZE: candles::Size = candles::Size {
+    plot_w: 720.0,
+    price_h: 260.0,
+    gap: 20.0,
+    volume_h: 64.0,
+};
+/// Room right of the plot for the price labels, and under it for the times.
+const CHART_LABELS_W: f64 = 76.0;
+const CHART_LABELS_H: f64 = 22.0;
+
+/// The item page's link for a house and resolution.
+fn item_href(item: u32, house: auctions::House, res: candles::Resolution) -> String {
+    format!(
+        "/auctions/items/{item}?region={}&house={}&res={}",
+        house.region.as_str(),
+        house.id,
+        res.slug()
+    )
+}
+
+async fn item_page(
+    State(state): State<AppState>,
+    nav: Nav,
+    Path(id): Path<u32>,
+    Query(query): Query<ItemQuery>,
+) -> Result<ItemPage> {
+    use candles::Resolution;
+    if !db::item_seen(&state.db, id).await? {
+        return Err(AppError::NotFound);
+    }
+    let now = db::now();
+    let found = db::items_by_id(&state.db, &[id]).await?.pop();
+    let res = Resolution::parse(query.res.as_deref());
+
+    let mut houses = Vec::new();
+    for house in auctions::followed() {
+        let prices = db::item_now(&state.db, house.region, house.id, id).await?;
+        houses.push((house, prices.map(|(_, p)| p)));
+    }
+    // The house asked for, else in the region asked for (or the default) where most is on
+    // sale now.
+    let region = overview_region(query.region.as_deref(), state.default_region);
+    let house = houses
+        .iter()
+        .find(|(h, _)| h.region == region && Some(h.id) == query.house)
+        .or_else(|| {
+            houses
+                .iter()
+                .filter(|(h, _)| h.region == region)
+                .max_by_key(|(_, p)| p.map_or(0, |p| p.quantity))
+        })
+        .map(|&(h, _)| h)
+        .ok_or(AppError::NotFound)?;
+    let current = houses
+        .iter()
+        .find(|(h, _)| *h == house)
+        .and_then(|(_, p)| *p);
+
+    let since = res.start(now - res.span());
+    let history = db::item_history(&state.db, house.region, house.id, id, since).await?;
+    let candles = candles::candles(&history.readings, &history.sales, res);
+    let sold = db::sales_since(
+        &state.db,
+        house.region,
+        house.id,
+        Some(&[id]),
+        now - PRICE_DAYS * auctions::DAY,
+    )
+    .await?;
+
+    Ok(ItemPage {
+        nav,
+        name: found
+            .as_ref()
+            .map_or_else(|| format!("Item {id}"), |f| f.name.clone()),
+        quality: found
+            .as_ref()
+            .map_or_else(String::new, |f| items::quality_class(&f.quality)),
+        icon: items::icon_url(found.as_ref().and_then(|f| f.icon), 56),
+        vendor: found
+            .as_ref()
+            .and_then(db::FoundItem::vendor)
+            .map(Money::from_copper),
+        wowhead: format!("{}{id}", zesquad_core::armory::WOWHEAD_ITEM),
+        place: format!("{} · {}", house.region.name(), house.label()),
+        filters: item_filters(id, house, res),
+        stats: item_stats(current, &history.readings, &sold, id),
+        chart: item_chart(&candles, res),
+        span: match res {
+            Resolution::Hour => "the last 7 days, a candle an hour".to_owned(),
+            Resolution::Day => "the last 90 days, a candle a day".to_owned(),
+            Resolution::Week => "the last two years, a candle a week".to_owned(),
+        },
+        houses: houses
+            .into_iter()
+            .map(|(h, now)| HouseNow {
+                region: h.region.name(),
+                label: h.label(),
+                faction: h.faction.slug(),
+                href: item_href(id, h, res),
+                on: h == house,
+                now: now.map(|p| {
+                    (
+                        Money::from_copper(p.median_price),
+                        Money::from_copper(p.min_price),
+                        p.quantity,
+                    )
+                }),
+            })
+            .collect(),
+    })
+}
+
+fn item_filters(id: u32, house: auctions::House, res: candles::Resolution) -> Vec<ItemFilter> {
+    let in_region = |region: Region| {
+        auctions::followed()
+            .find(|h| h.region == region && h.id == house.id)
+            .unwrap_or(house)
+    };
+    vec![
+        ItemFilter {
+            label: "Region",
+            choices: auctions::REGIONS
+                .iter()
+                .map(|&r| ItemChoice {
+                    label: r.name().to_owned(),
+                    href: item_href(id, in_region(r), res),
+                    on: r == house.region,
+                })
+                .collect(),
+        },
+        ItemFilter {
+            label: "House",
+            choices: auctions::followed()
+                .filter(|h| h.region == house.region)
+                .map(|h| ItemChoice {
+                    label: h.label(),
+                    href: item_href(id, h, res),
+                    on: h == house,
+                })
+                .collect(),
+        },
+        ItemFilter {
+            label: "Candles",
+            choices: candles::Resolution::ALL
+                .iter()
+                .map(|&r| ItemChoice {
+                    label: r.label().to_owned(),
+                    href: item_href(id, house, r),
+                    on: r == res,
+                })
+                .collect(),
+        },
+    ]
+}
+
+/// The figures above the chart: the item in the house now, how it moved, how it sells.
+fn item_stats(
+    now: Option<auctions::ItemPrices>,
+    readings: &[candles::Reading],
+    sold: &sales::Sales,
+    item: u32,
+) -> Vec<Stat> {
+    let money = |label, copper: Option<u64>| Stat {
+        label,
+        money: copper.map(Money::from_copper),
+        text: if copper.is_some() {
+            String::new()
+        } else {
+            "–".to_owned()
+        },
+        class: "",
+    };
+    let last = readings.last();
+    let change = |label, ago: i64| {
+        let before = last.and_then(|l| readings.iter().rev().find(|r| r.at <= l.at - ago));
+        match (before, last) {
+            (Some(b), Some(l)) => Stat {
+                label,
+                money: None,
+                text: market::change(b.median, l.median),
+                class: match l.median.cmp(&b.median) {
+                    std::cmp::Ordering::Greater => "up",
+                    std::cmp::Ordering::Less => "down",
+                    std::cmp::Ordering::Equal => "",
+                },
+            },
+            _ => Stat {
+                label,
+                money: None,
+                text: "–".to_owned(),
+                class: "",
+            },
+        }
+    };
+    let per_day = (sold.seconds >= market::MIN_COMPARED).then(|| {
+        let units = sold
+            .items
+            .iter()
+            .find(|s| s.item == item)
+            .map_or(0, |s| s.sold);
+        sales::per_day(units, sold.seconds).map_or_else(|| "–".to_owned(), sales::rate)
+    });
+    vec![
+        money("Price now", now.map(|p| p.median_price)),
+        money("Lowest listing", now.map(|p| p.min_price)),
+        Stat {
+            label: "On sale",
+            money: None,
+            text: now.map_or_else(
+                || "none".to_owned(),
+                |p| {
+                    format!(
+                        "{} in {} auction{}",
+                        p.quantity,
+                        p.auctions,
+                        if p.auctions == 1 { "" } else { "s" }
+                    )
+                },
+            ),
+            class: "",
+        },
+        change("24 hours", auctions::DAY),
+        change("7 days", 7 * auctions::DAY),
+        Stat {
+            label: "Sold a day",
+            money: None,
+            text: per_day.map_or_else(|| "–".to_owned(), |n| format!("≈{n}")),
+            class: "",
+        },
+    ]
+}
+
+fn item_chart(candles: &[candles::Candle], res: candles::Resolution) -> Option<ItemChart> {
+    let c = candles::chart(candles, res, CHART_SIZE)?;
+    let tips = candles
+        .iter()
+        .map(|k| {
+            format!(
+                "{}\nopen {} · high {} · low {} · close {}\nlowest listing {} · {} on sale · {} sold",
+                res.describe(k.start),
+                auctions::money(k.open),
+                auctions::money(k.high),
+                auctions::money(k.low),
+                auctions::money(k.close),
+                auctions::money(k.lowest),
+                k.quantity,
+                k.sold,
+            )
+        })
+        .collect();
+    Some(ItemChart {
+        c,
+        size: CHART_SIZE,
+        width: CHART_SIZE.plot_w + CHART_LABELS_W,
+        height: CHART_SIZE.bottom() + CHART_LABELS_H,
+        label_x: CHART_SIZE.plot_w + 6.0,
+        tips,
     })
 }
 
@@ -2568,8 +2909,8 @@ struct OverviewRow {
     /// For the `q-<quality>` class; empty when unknown.
     quality: String,
     icon: String,
-    /// Searches for the item.
-    link: Option<String>,
+    /// The item's page.
+    link: String,
     /// Under the name, before `place`: more about the item (a craft's reagents), or empty.
     /// Unlike `place` it wraps, as it can be long.
     note: String,
@@ -2648,9 +2989,15 @@ async fn overview(
         .into_iter()
         .map(|f| (f.id, f))
         .collect();
+    let mut lists = overview_lists(&ranked, scope, &known);
+    // Each item's page opens on this region.
+    for row in lists.iter_mut().flat_map(|l| &mut l.rows) {
+        row.link.push_str("?region=");
+        row.link.push_str(region.as_str());
+    }
     Ok(Overview {
         filters: overview_filters(region, scope),
-        lists: overview_lists(&ranked, scope, &known),
+        lists,
     })
 }
 
@@ -2666,7 +3013,7 @@ fn item_row(
         name: found.map_or_else(|| format!("Item {item}"), |f| f.name.clone()),
         quality: found.map_or_else(String::new, |f| items::quality_class(&f.quality)),
         icon: items::icon_url(found.and_then(|f| f.icon), ICON_SIZE),
-        link: found.map(|f| format!("/auctions?q={}", urlencode(&f.name))),
+        link: format!("/auctions/items/{item}"),
         note: String::new(),
         place,
         place_class,

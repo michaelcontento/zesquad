@@ -151,7 +151,7 @@ each name is what a vendor pays (the tooltip's price; see Items in `docs/battlen
 Money is shown with coins like the game, empty coins left out.
 
 Without a search the page shows a market overview of one region (`?region=`, the default region
-first), ranked in `zesquad_core::market`, eight items a list, each linking to its search. Three
+first), ranked in `zesquad_core::market`, eight items a list, each linking to its page (below). Three
 rows of filters above it, Region, Faction (`?faction=alliance|horde`) and Ruleset
 (`?ruleset=pvp|pve`), narrow it to some of the region's houses (`zesquad_core::auctions::Scope`).
 They're plain links that keep the other filters, swapped in by htmx like a search; a filter left
@@ -209,6 +209,31 @@ as failed.
 
 A failed fetch is logged and stored in `auction_houses.error`, and tried again on the next
 check; the house's snapshots stay.
+
+### An item's page
+
+`/auctions/items/{id}` (`?region=`, `?house=`, `?res=hour|day|week`) shows one item in one house
+like a trading chart. Search results and the overview link their names to it, in their region.
+Without a house it picks the region's house with the most units on sale now; an item never seen
+at a house is a 404. Region, house and resolution are plain links swapped in by htmx, like the
+overview's filters.
+
+- Figures: median and lowest listing now, units and auctions on sale, the median against 24
+  hours and 7 days before, and sold a day over the last week (like a search's).
+- Candles (`zesquad_core::candles`) of the median: hourly over the last 7 days, daily over 90,
+  weekly (from Monday) over two years. Each opens at the close before, closes at its last
+  reading, and its wicks reach the highest and lowest median, the open included. Readings are
+  the snapshots as far back as they're kept, then condensed days before that
+  (`db::item_history`, looking the item up by key per day and per snapshot). A condensed day
+  only has its median of medians, so older daily candles have no wicks of their own; a day's
+  `min_price` is the lowest listing, not the lowest median, so it isn't used for one.
+- Under the candles, estimated units sold per candle (see Sales); a candle with nothing
+  compared reads 0.
+- The chart is SVG drawn on the server like the sparklines, the candles evenly spaced (gaps in
+  collecting are left out, like a trading chart), the price levels round numbers just outside
+  the range, a dashed line at the last close. Each candle's figures are its `<title>`, so
+  hovering shows them without script.
+- Under it, the item now in every followed house, each linking to its chart.
 
 ### Sales
 
