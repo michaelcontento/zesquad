@@ -2,6 +2,12 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.11.29.2
+
+### Fixes
+
+- Show a squad only its own part of a character's story ([7bb3412](https://github.com/tinnet/zesquad/commit/7bb34128e0f450060168f75819af5eab58a4d9d1))
+
 ## 2026.11.29.1
 
 ### Features
