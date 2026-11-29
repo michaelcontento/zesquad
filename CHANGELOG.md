@@ -2,6 +2,12 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.11.29
+
+### Features
+
+- Post profession ranks and mastery to discord ([8e99328](https://github.com/tinnet/zesquad/commit/8e99328b096abc63deebbc8d102e457059458cc8))
+
 ## 2026.11.28.1
 
 ### Features
