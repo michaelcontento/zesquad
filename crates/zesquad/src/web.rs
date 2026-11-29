@@ -101,6 +101,8 @@ pub fn router(state: AppState) -> Router {
         .route("/s/{squad}/tags/{tag}/colour", post(set_colour))
         .route("/s/{squad}/characters/{id}/delete", post(remove_character))
         .route("/s/{squad}/characters/{id}/refresh", post(refresh))
+        .route("/s/{squad}/c/{id}", get(character_page))
+        .route("/s/{squad}/c/{id}/looks/{look}", get(character_look))
         .fallback(|| async { AppError::NotFound })
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
@@ -330,6 +332,12 @@ pub fn armory_url(region: Region, name: &str, surname: &str) -> String {
         region.as_str(),
         urlencode(&format!("{name}-{surname}").to_lowercase()),
     )
+}
+
+/// A squad's character's page.
+#[must_use]
+pub fn character_path(squad_id: &str, character_id: i64) -> String {
+    format!("{}/c/{character_id}", squad_path(squad_id))
 }
 
 /// A squad's page; every form on it posts below this.
@@ -606,6 +614,8 @@ pub struct Roster {
     pub armory_enabled: bool,
     /// Forms and links to change things are shown; the front page's example has none.
     pub editable: bool,
+    /// Characters link to their pages; the front page's example has none.
+    pub linked: bool,
     pub form: Outcome,
 }
 
@@ -614,6 +624,12 @@ impl Roster {
     #[must_use]
     pub fn base(&self) -> String {
         squad_path(&self.squad_id)
+    }
+
+    /// A character's page, when characters are linked.
+    #[must_use]
+    pub fn character_link(&self, id: i64) -> Option<String> {
+        self.linked.then(|| character_path(&self.squad_id, id))
     }
 
     /// While anything is waiting for its first fetch, the page polls for the result.
@@ -1236,6 +1252,7 @@ fn example_roster() -> Roster {
         sort: Sort::default(),
         armory_enabled: true,
         editable: false,
+        linked: false,
         form: Outcome::default(),
     }
 }
@@ -1412,6 +1429,7 @@ async fn build_roster(
         sort,
         armory_enabled: state.armory_enabled,
         editable: access.allows(Action::Edit),
+        linked: true,
         form,
     })
 }
@@ -1907,6 +1925,297 @@ async fn refresh(
     db::request_refresh(&state.db, &squad.id, path.id).await?;
     state.wake.notify_one();
     respond(&state, htmx, &nav, access, &form.view, Outcome::default()).await
+}
+
+// ---- a character's page ----
+
+#[derive(Template, WebTemplate)]
+#[template(path = "character.html")]
+struct CharacterPage {
+    nav: Nav,
+    squad_id: String,
+    squad_name: String,
+    private: bool,
+    m: MemberView,
+    /// The character sheet: left column, right column, weapons.
+    doll: [Vec<SlotView>; 3],
+    professions: Vec<ProfessionView>,
+    talents: Vec<TalentView>,
+    history: Vec<EntryView>,
+    /// Every kept render, oldest first; the newest is the big picture.
+    looks: Vec<LookView>,
+}
+
+impl CharacterPage {
+    fn squad_base(&self) -> String {
+        squad_path(&self.squad_id)
+    }
+
+    /// The big picture: the newest kept render, or else the avatar.
+    fn picture(&self) -> Option<String> {
+        self.looks
+            .last()
+            .map(|l| l.url.clone())
+            .or_else(|| self.m.profile.avatar_url.clone())
+    }
+
+    fn has_render(&self) -> bool {
+        !self.looks.is_empty()
+    }
+}
+
+struct SlotView {
+    slot: &'static str,
+    item: Option<zesquad_core::armory::Item>,
+}
+
+struct ProfessionView {
+    name: String,
+    skill: u64,
+    max: u64,
+    rank: &'static str,
+    /// Percent of the Artisan cap, for the bars.
+    skill_pct: u64,
+    max_pct: u64,
+}
+
+struct TalentView {
+    tree: String,
+    points: u64,
+    pct: u64,
+}
+
+struct EntryView {
+    when: String,
+    kind: &'static str,
+    text: String,
+    gear: Vec<zesquad_core::armory::Item>,
+}
+
+struct LookView {
+    url: String,
+    caption: String,
+}
+
+/// "today", "yesterday", "27 Nov" in the same year, "27 Nov 2025" before.
+fn day(at: i64, now: i64) -> String {
+    let (then, today) = (
+        zesquad_core::archive::Utc::from_unix(at),
+        zesquad_core::archive::Utc::from_unix(now),
+    );
+    let days = now.div_euclid(86_400) - at.div_euclid(86_400);
+    let month = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ][usize::try_from(then.month.saturating_sub(1)).unwrap_or_default() % 12];
+    match days {
+        0 => "today".to_owned(),
+        1 => "yesterday".to_owned(),
+        _ if then.year == today.year => format!("{} {month}", then.day),
+        _ => format!("{} {month} {}", then.day, then.year),
+    }
+}
+
+/// How many history entries the page shows.
+const HISTORY_SHOWN: usize = 60;
+
+async fn character_page(
+    State(state): State<AppState>,
+    nav: Nav,
+    CanView(access): CanView,
+    Path(path): Path<CharacterPath>,
+) -> Result<CharacterPage> {
+    let squad = &access.squad;
+    let (region, key, added_at) = db::character_key(&state.db, &squad.id, path.id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let member = db::members(&state.db, &state.armory_cache, &squad.id)
+        .await?
+        .into_iter()
+        .find(|m| m.id == path.id)
+        .ok_or(AppError::NotFound)?;
+    let now = db::now();
+    let colours = Colours(db::tag_colours(&state.db, &squad.id).await?);
+    let m = MemberView::new(
+        member,
+        now,
+        &colours,
+        state.armory_enabled.then_some(region),
+    );
+    let (doll, professions, talents) = sheet(&m.profile);
+    let kept = db::character_snapshots(&state.db, region, &key).await?;
+    let history = history_view(&kept, (added_at, &squad.name), now);
+    let base = character_path(&squad.id, path.id);
+    let mut looks: Vec<LookView> = db::renders(&state.db, region, &key)
+        .await?
+        .into_iter()
+        .map(|r| LookView {
+            url: format!("{base}/looks/{}.png", r.id),
+            caption: [
+                r.level.map(|l| format!("Level {l}")),
+                Some(day(r.fetched_at, now)),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · "),
+        })
+        .collect();
+    looks.reverse();
+
+    Ok(CharacterPage {
+        nav,
+        squad_id: squad.id.clone(),
+        squad_name: squad.name.clone(),
+        private: squad.visibility == Visibility::Private,
+        m,
+        doll,
+        professions,
+        talents,
+        history,
+        looks,
+    })
+}
+
+/// The character sheet, profession bars and talent bars of a profile.
+fn sheet(profile: &Profile) -> ([Vec<SlotView>; 3], Vec<ProfessionView>, Vec<TalentView>) {
+    use zesquad_core::armory::{ARTISAN_MAX, doll, rank};
+
+    let doll = doll(&profile.gear).map(|column| {
+        column
+            .into_iter()
+            .map(|(slot, item)| SlotView {
+                slot,
+                item: item.cloned(),
+            })
+            .collect()
+    });
+    let pct = |n: u64, of: u64| (n.min(of) * 100).checked_div(of).unwrap_or_default();
+    let professions = profile
+        .professions
+        .iter()
+        .map(|p| ProfessionView {
+            name: p.name.clone(),
+            skill: p.skill,
+            max: p.max,
+            rank: rank(p.max).unwrap_or_default(),
+            skill_pct: pct(p.skill, ARTISAN_MAX),
+            max_pct: pct(p.max, ARTISAN_MAX),
+        })
+        .collect();
+    let most = profile
+        .talents
+        .iter()
+        .map(|t| t.1)
+        .max()
+        .unwrap_or_default();
+    let talents = profile
+        .talents
+        .iter()
+        .map(|(tree, points)| TalentView {
+            tree: tree.clone(),
+            points: *points,
+            pct: pct(*points, most),
+        })
+        .collect();
+    (doll, professions, talents)
+}
+
+/// The newest [`HISTORY_SHOWN`] events of the snapshots, with the squad adding the character
+/// (`added`: when, and the squad's name).
+fn history_view(kept: &db::CharacterSnapshots, added: (i64, &str), now: i64) -> Vec<EntryView> {
+    use zesquad_core::armory::CraftStep;
+    use zesquad_core::history::{Event, history};
+
+    let mut entries: Vec<(i64, EntryView)> =
+        history(&kept.levels, &kept.equipment, &kept.professions)
+            .into_iter()
+            .map(|entry| {
+                let (kind, text, gear) = match entry.event {
+                    Event::FirstSeen { level } => (
+                        "seen",
+                        level.map_or_else(
+                            || "First seen".to_owned(),
+                            |level| format!("First seen, at level {level}"),
+                        ),
+                        Vec::new(),
+                    ),
+                    Event::Levelled { level } => {
+                        ("level", format!("Reached level {level}"), Vec::new())
+                    }
+                    Event::Geared { gear } => ("gear", "Put on".to_owned(), gear),
+                    Event::Crafted { craft } => (
+                        "craft",
+                        match craft.step {
+                            CraftStep::Mastered => format!("Mastered {}", craft.profession),
+                            CraftStep::Rank(rank) => format!("{rank} in {}", craft.profession),
+                        },
+                        Vec::new(),
+                    ),
+                };
+                let when = day(entry.at, now);
+                (
+                    entry.at,
+                    EntryView {
+                        when,
+                        kind,
+                        text,
+                        gear,
+                    },
+                )
+            })
+            .collect();
+    entries.push((
+        added.0,
+        EntryView {
+            when: day(added.0, now),
+            kind: "join",
+            text: format!("Added to {}", added.1),
+            gear: Vec::new(),
+        },
+    ));
+    // Stable, so at the same time the order `history` gave stays.
+    entries.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    entries
+        .into_iter()
+        .take(HISTORY_SHOWN)
+        .map(|(_, e)| e)
+        .collect()
+}
+
+#[derive(Deserialize)]
+struct LookPath {
+    id: i64,
+    look: String,
+}
+
+/// A kept render of a character, as a PNG. It never changes, so browsers keep it.
+async fn character_look(
+    State(state): State<AppState>,
+    CanView(access): CanView,
+    Path(path): Path<LookPath>,
+) -> Result<Response> {
+    let look = path
+        .look
+        .strip_suffix(".png")
+        .and_then(|id| id.parse::<i64>().ok())
+        .ok_or(AppError::NotFound)?;
+    let (region, key, _) = db::character_key(&state.db, &access.squad.id, path.id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let png = db::render_png(&state.db, region, &key, Some(look))
+        .await?
+        .ok_or(AppError::NotFound)?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "image/png"),
+            (
+                header::CACHE_CONTROL,
+                "private, max-age=31536000, immutable",
+            ),
+        ],
+        png,
+    )
+        .into_response())
 }
 
 // ---- auction prices ----

@@ -16,6 +16,10 @@ professions, gear, hunter pets and when they last played.
   updates a character when it logs out.
 - A character's guild links to the guild's page: its whole roster, searchable by name, by
   class, and sorted by rank, name or level.
+- Each character has a page: its gear laid out like the in-game character sheet around its
+  render, professions and talents, a history of levels, new gear and profession ranks, and
+  every look it has had. Gear links to Wowhead.
+- A squad can post joins, level-ups, new gear at 60 and profession ranks to a Discord channel.
 
 ## Run it
 

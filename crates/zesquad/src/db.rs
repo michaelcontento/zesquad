@@ -113,8 +113,9 @@ pub async fn set_webhook(
 pub struct DiscordSquad {
     pub squad_id: String,
     pub squad_name: String,
-    /// The character as the squad shows it, "Name Surname".
+    /// The character as the squad shows it, "Name Surname", and its id there.
     pub character: String,
+    pub character_id: i64,
     pub webhook: Webhook,
 }
 
@@ -128,8 +129,8 @@ pub async fn discord_squads_with(
     region: Region,
     key: &str,
 ) -> anyhow::Result<Vec<DiscordSquad>> {
-    let rows: Vec<(String, String, String, String, String)> = sqlx::query_as(
-        "SELECT s.id, s.name, c.name, c.surname, s.discord_webhook
+    let rows: Vec<(String, String, i64, String, String, String)> = sqlx::query_as(
+        "SELECT s.id, s.name, c.id, c.name, c.surname, s.discord_webhook
          FROM characters c JOIN squads s ON s.id = c.squad_id
          WHERE c.region = ? AND c.char_key = ? AND s.discord_webhook IS NOT NULL
          ORDER BY s.id",
@@ -140,14 +141,17 @@ pub async fn discord_squads_with(
     .await?;
     Ok(rows
         .into_iter()
-        .filter_map(|(squad_id, squad_name, name, surname, path)| {
-            Some(DiscordSquad {
-                webhook: Webhook::from_path(&path).ok()?,
-                squad_id,
-                squad_name,
-                character: format!("{name} {surname}"),
-            })
-        })
+        .filter_map(
+            |(squad_id, squad_name, character_id, name, surname, path)| {
+                Some(DiscordSquad {
+                    webhook: Webhook::from_path(&path).ok()?,
+                    squad_id,
+                    squad_name,
+                    character: format!("{name} {surname}"),
+                    character_id,
+                })
+            },
+        )
         .collect())
 }
 
@@ -210,6 +214,7 @@ pub async fn pending_joins(db: &SqlitePool) -> anyhow::Result<Vec<PendingJoin>> 
                 squad_id,
                 squad_name,
                 character: format!("{name} {surname}"),
+                character_id: id,
                 webhook,
             },
         });
@@ -269,6 +274,94 @@ pub async fn worn_items(
         .into_iter()
         .filter_map(|id| u64::try_from(id).ok())
         .collect())
+}
+
+/// Where a squad's character is on the Armory, and when it was added: `(region, key,
+/// added_at)`. Nothing for a character that isn't in the squad.
+///
+/// # Errors
+///
+/// On database errors.
+pub async fn character_key(
+    db: &SqlitePool,
+    squad_id: &str,
+    id: i64,
+) -> anyhow::Result<Option<(Region, String, i64)>> {
+    let row: Option<(String, String, i64)> = sqlx::query_as(
+        "SELECT region, char_key, added_at FROM characters WHERE squad_id = ? AND id = ?",
+    )
+    .bind(squad_id)
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
+    Ok(row.and_then(|(region, key, added)| Some((Region::try_from(region).ok()?, key, added))))
+}
+
+/// A character's snapshots that tell its history, each oldest first with when it was
+/// fetched: levels, equipment and professions.
+pub struct CharacterSnapshots {
+    pub levels: Vec<(i64, u64)>,
+    pub equipment: Vec<(i64, Vec<zesquad_core::armory::Item>)>,
+    pub professions: Vec<(i64, Vec<zesquad_core::armory::Profession>)>,
+}
+
+/// # Errors
+///
+/// On database errors.
+pub async fn character_snapshots(
+    db: &SqlitePool,
+    region: Region,
+    key: &str,
+) -> anyhow::Result<CharacterSnapshots> {
+    // The summary changes at every login, so only its level is read, and only when it changed.
+    let levels: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT fetched_at, level FROM (
+             SELECT fetched_at, json_extract(body, '$.level') AS level,
+                    lag(json_extract(body, '$.level')) OVER (ORDER BY id) AS was
+             FROM armory_snapshots WHERE region = ? AND char_key = ? AND endpoint = ?
+         ) WHERE typeof(level) = 'integer' AND level IS NOT was",
+    )
+    .bind(region.as_str())
+    .bind(key)
+    .bind(Endpoint::Summary.as_str())
+    .fetch_all(db)
+    .await?;
+    let documents = |endpoint: Endpoint| async move {
+        let rows: Vec<(i64, String)> = sqlx::query_as(
+            "SELECT fetched_at, body FROM armory_snapshots
+             WHERE region = ? AND char_key = ? AND endpoint = ? ORDER BY id",
+        )
+        .bind(region.as_str())
+        .bind(key)
+        .bind(endpoint.as_str())
+        .fetch_all(db)
+        .await?;
+        anyhow::Ok(
+            rows.into_iter()
+                .filter_map(|(at, body)| {
+                    let mut docs = Documents::default();
+                    docs.set(endpoint, serde_json::from_str(&body).ok()?);
+                    Some((at, Profile::from_documents(&docs)))
+                })
+                .collect::<Vec<_>>(),
+        )
+    };
+    Ok(CharacterSnapshots {
+        levels: levels
+            .into_iter()
+            .filter_map(|(at, level)| Some((at, u64::try_from(level).ok()?)))
+            .collect(),
+        equipment: documents(Endpoint::Equipment)
+            .await?
+            .into_iter()
+            .map(|(at, p)| (at, p.gear))
+            .collect(),
+        professions: documents(Endpoint::Professions)
+            .await?
+            .into_iter()
+            .map(|(at, p)| (at, p.professions))
+            .collect(),
+    })
 }
 
 /// Keeps a character's render (cropped) unless it's the same as the last one kept.

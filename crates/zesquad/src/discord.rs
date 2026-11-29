@@ -10,7 +10,7 @@ use reqwest::Url;
 use zesquad_core::discord::{self as news, Message, Webhook};
 use zesquad_core::render;
 
-use crate::web::squad_path;
+use crate::web::{character_path, squad_path};
 
 /// Discord's API host.
 pub const API_URL: &str = "https://discord.com";
@@ -45,12 +45,18 @@ impl Discord {
     /// The squad's page, for linking to from a message.
     #[must_use]
     pub fn squad_link(&self, squad_id: &str) -> Option<String> {
+        self.link(&squad_path(squad_id))
+    }
+
+    /// A squad's character's page, for linking a card's title to.
+    #[must_use]
+    pub fn character_link(&self, squad_id: &str, character_id: i64) -> Option<String> {
+        self.link(&character_path(squad_id, character_id))
+    }
+
+    fn link(&self, path: &str) -> Option<String> {
         let base = self.config.public_url.as_ref()?;
-        Some(format!(
-            "{}{}",
-            base.as_str().trim_end_matches('/'),
-            squad_path(squad_id)
-        ))
+        Some(format!("{}{path}", base.as_str().trim_end_matches('/')))
     }
 
     /// Posts a message and waits for Discord to take it.

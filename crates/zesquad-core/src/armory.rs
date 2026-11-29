@@ -347,6 +347,44 @@ pub fn talent_gains(before: &[(String, u64)], after: &[(String, u64)]) -> Vec<(S
     gains
 }
 
+/// The slots of a character sheet: the left column, the right one and the weapons below, as
+/// the Armory names them.
+pub const DOLL: [&[&str]; 3] = [
+    &[
+        "Head",
+        "Neck",
+        "Shoulders",
+        "Back",
+        "Chest",
+        "Shirt",
+        "Tabard",
+        "Wrist",
+    ],
+    &[
+        "Hands",
+        "Waist",
+        "Legs",
+        "Feet",
+        "Ring 1",
+        "Ring 2",
+        "Trinket 1",
+        "Trinket 2",
+    ],
+    &["Main Hand", "Off Hand", "Ranged"],
+];
+
+/// The gear laid out as a character sheet ([`DOLL`]): each column's slots with what's in them.
+/// Gear in a slot the sheet doesn't have (ammo) is left out.
+#[must_use]
+pub fn doll(gear: &[Item]) -> [Vec<(&'static str, Option<&Item>)>; 3] {
+    DOLL.map(|column| {
+        column
+            .iter()
+            .map(|slot| (*slot, gear.iter().find(|item| item.slot == *slot)))
+            .collect()
+    })
+}
+
 /// The skill cap of the last rank, Artisan. Reaching it is mastering the profession.
 pub const ARTISAN_MAX: u64 = 300;
 
@@ -445,6 +483,18 @@ mod tests {
             skill,
             max,
         }
+    }
+
+    #[test]
+    fn gear_goes_on_the_sheet() {
+        let p = Profile::from_documents(&full());
+        let [left, right, weapons] = doll(&p.gear);
+        assert_eq!(left.len(), 8);
+        assert_eq!(right.len(), 8);
+        assert_eq!(weapons.len(), 3);
+        assert_eq!(left[0].0, "Head");
+        assert_eq!(left[0].1.map(|i| i.name.as_str()), Some("Red Defias Mask"));
+        assert_eq!(right[4], ("Ring 1", None));
     }
 
     #[test]

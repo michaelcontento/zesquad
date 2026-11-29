@@ -283,6 +283,8 @@ pub struct Embed {
     pub author: String,
     pub author_url: Option<String>,
     pub title: String,
+    /// Where the title links to.
+    pub url: Option<String>,
     /// Markdown under the title.
     pub description: String,
     pub colour: Option<u32>,
@@ -310,6 +312,9 @@ impl Message {
             });
             if let Some(url) = &e.author_url {
                 embed["author"]["url"] = url.clone().into();
+            }
+            if let Some(url) = &e.url {
+                embed["url"] = url.clone().into();
             }
             if !e.description.is_empty() {
                 embed["description"] = e.description.clone().into();
@@ -342,6 +347,8 @@ pub struct Post<'a> {
     pub character: &'a str,
     pub squad_name: &'a str,
     pub link: Option<&'a str>,
+    /// The character's page in the squad, linked from the card's title.
+    pub page: Option<&'a str>,
     /// The character as just fetched, for its avatar and class.
     pub profile: &'a Profile,
     /// Its render cropped to the character (see [`crate::render::crop`]), uploaded with the
@@ -450,6 +457,7 @@ pub fn message(news: &News, post: &Post) -> Message {
             author: post.squad_name.to_owned(),
             author_url: post.link.map(str::to_owned),
             title,
+            url: post.page.map(str::to_owned),
             description: String::new(),
             colour: class.and_then(class_colour),
             thumbnail: post.thumbnail(),
@@ -485,6 +493,7 @@ pub fn joined_card(post: &Post) -> Message {
             author: post.squad_name.to_owned(),
             author_url: post.link.map(str::to_owned),
             title: format!("{} joined", post.character),
+            url: post.page.map(str::to_owned),
             description: description.trim().to_owned(),
             colour: profile.class.as_deref().and_then(class_colour),
             thumbnail: post.thumbnail(),
@@ -1167,6 +1176,7 @@ mod tests {
             character: "Aldric Thornwood",
             squad_name: "Thursday *raiders*",
             link,
+            page: link.map(|_| "https://zesquad.example/s/abc/c/7"),
             profile,
             render: None,
             version: 1_764_300_000,
@@ -1216,6 +1226,7 @@ mod tests {
         assert_eq!(embed["author"]["name"], "Thursday *raiders*");
         assert_eq!(embed["author"]["url"], "https://zesquad.example/s/abc");
         assert_eq!(embed["title"], "Aldric Thornwood reached level 27");
+        assert_eq!(embed["url"], "https://zesquad.example/s/abc/c/7");
         assert_eq!(embed["color"], 0x00ff_f468);
         assert_eq!(
             embed["thumbnail"]["url"],

@@ -1436,6 +1436,8 @@ async fn a_squad_posts_joins_and_level_ups_to_discord() {
     let messages = app.discord_messages(3).await;
     assert_eq!(messages[2], "Aldric Thornwood reached level 27");
     let card = app.fake.discord_embed(2);
+    // The title opens the character's page, the squad its own.
+    assert_eq!(card["url"], format!("{PUBLIC_URL}/s/{id}/c/{member}"));
     assert_eq!(card["author"]["name"], "Thursday raiders");
     assert_eq!(card["author"]["url"], format!("{PUBLIC_URL}/s/{id}"));
     assert_eq!(card["color"], 0x00ff_f468, "a rogue's yellow");
@@ -1524,6 +1526,86 @@ async fn every_version_of_a_characters_documents_is_kept() {
         .await;
     assert_eq!(r.status(), StatusCode::SEE_OTHER);
     assert_eq!(count().await, expected);
+}
+
+#[tokio::test]
+async fn a_character_has_a_page() {
+    let app = app(true).await;
+    let squad = app.squad("Raiders").await;
+    app.add(&squad, "Aldric-Thornwood", "").await;
+    let page = app.wait_for(&squad, "Level 26").await;
+    let member = member_id(&page, 0);
+    let path = format!("{squad}/c/{member}");
+    // The roster links to it.
+    assert!(
+        page.contains(&format!("<a href=\"{path}\">Aldric")),
+        "{page}"
+    );
+
+    let (status, page) = app.get(&path).await;
+    assert_eq!(status, StatusCode::OK);
+    for shown in [
+        "<title>Aldric Thornwood · zesquad</title>",
+        ">Raiders</a> › Aldric Thornwood",
+        "Night Elf",
+        // The character sheet, with links to Wowhead and the empty slots.
+        "<a href=\"https://www.wowhead.com/forever/item=7997\" target=\"_blank\" rel=\"external noopener\" title=\"On Wowhead\">Red Defias Mask</a>",
+        "<span class=\"s\">Ring 1</span>",
+        // Skinning 158 of 225: Expert.
+        "Skinning <span><span class=\"rank\">Expert</span> · 158 / 225</span>",
+        "Combat <span>17</span>",
+        "First seen, at level 26",
+        "Added to Raiders",
+    ] {
+        assert!(page.contains(shown), "missing {shown:?} in {page}");
+    }
+    // The newest kept render is the big picture.
+    let look = page
+        .split(&format!("src=\"{path}/looks/"))
+        .nth(1)
+        .and_then(|s| s.split('"').next())
+        .unwrap()
+        .to_owned();
+    let r = app
+        .http
+        .get(format!("{}{path}/looks/{look}", app.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(r.headers()[header::CONTENT_TYPE], "image/png");
+    assert_eq!(r.bytes().await.unwrap(), cropped_render());
+
+    // What happens shows up in its history.
+    app.fake.level.store(27, Ordering::SeqCst);
+    app.fake.gear.lock().unwrap().push(equipped(
+        9001,
+        "Gloves of the Quiet Lantern",
+        "Hands",
+        "rare",
+    ));
+    app.post(&format!("{squad}/characters/{member}/refresh"), &[])
+        .await;
+    app.wait_for(&squad, "Level 27").await;
+    let (_, page) = app.get(&path).await;
+    for shown in [
+        "Reached level 27",
+        "Put on <span class=\"q-rare\"><a href=\"https://www.wowhead.com/forever/item=9001\" target=\"_blank\" rel=\"external noopener\">Gloves of the Quiet Lantern</a></span>",
+    ] {
+        assert!(page.contains(shown), "missing {shown:?} in {page}");
+    }
+
+    // Only the squad's own characters and their renders.
+    let other = app.squad("Others").await;
+    for path in [
+        format!("{other}/c/{member}"),
+        format!("{other}/c/{member}/looks/{look}"),
+        format!("{squad}/c/999999"),
+        format!("{squad}/c/{member}/looks/999999.png"),
+        format!("{squad}/c/{member}/looks/x"),
+    ] {
+        assert_eq!(app.get(&path).await.0, StatusCode::NOT_FOUND, "{path}");
+    }
 }
 
 #[tokio::test]
@@ -1843,7 +1925,7 @@ async fn a_form_post_returns_to_the_same_filter() {
 fn member_names(page: &str) -> Vec<&str> {
     page.split("<h2 class=\"name\">")
         .skip(1)
-        .filter_map(|s| s.split(' ').next())
+        .filter_map(|s| s.split('>').nth(1)?.split(' ').next())
         .collect()
 }
 

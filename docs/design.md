@@ -289,6 +289,17 @@ While any character is still pending, the roster polls itself every 3 seconds.
 Static files are served under `/static/<version>/` with a one-year cache in release builds, so a
 new version is never stuck behind old CSS.
 
+A character's page (`/s/{squad}/c/{id}`, `character.html`) belongs to the squad, so it's
+seen by whoever can see the squad and 404s for a character the squad doesn't have. It lays the
+gear out like the in-game character sheet around the newest kept render (the avatar until
+there is one; `armory::doll`), shows professions as bars to 300 with the rank's cap shaded,
+and talents per tree. Its history (`zesquad_core::history`) is told from the snapshots: the
+first fetch, each level reached, uncommon or better gear never worn before, and profession
+ranks, plus when the squad added the character; the newest 60 are shown. Below it, every kept
+render ("Looks"), served from `armory_renders` at `/s/{squad}/c/{id}/looks/{render}.png` with
+a year's private cache, since a kept render never changes. Roster names and Discord card
+titles link to it.
+
 A squad page shows its full link in a field with a **Copy link** button (`static/share.js`; the
 button stays hidden without script). The link is built from the request's `X-Forwarded-Host`
 or `Host` and `X-Forwarded-Proto`, only if the host looks like one (`link.rs` in core); else

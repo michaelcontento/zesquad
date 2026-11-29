@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{%- let p = m.profile %}
+{% block title %}{{ m.name }} {{ m.surname }} · zesquad{% endblock %}
+{% block meta %}
+  {#- A preview names the character only where it may name the squad. #}
+  <meta property="og:title" content="{% if private %}zesquad{% else %}{{ m.name }} {{ m.surname }}{% endif %}">
+{%- endblock %}
+{% block content %}
+<p class="crumbs"><a href="{{ squad_base() }}">{{ squad_name }}</a> › {{ m.name }} {{ m.surname }}</p>
+
+<section class="char-head class-{{ m.class_key }}">
+  <div class="grow">
+    <h1 class="char-name">{{ m.name }} <span class="surname">{{ m.surname }}</span></h1>
+    {% if m.has_profile %}
+    <p class="line">
+      {% if let Some(level) = p.level %}Level {{ level }}{% endif %}
+      {% if let Some(race) = p.race %}{{ race }}{% endif %}
+      {% if let Some(class) = p.class %}<span class="class">{{ class }}</span>{% endif %}
+      {% if let Some(faction) = p.faction %}<span class="faction {{ faction|lower }}">{{ faction|lower }}</span>{% endif %}
+      {% if let Some(ruleset) = p.ruleset %}<span class="ruleset" title="Ruleset">{{ ruleset }}</span>{% endif %}
+    </p>
+    {% endif %}
+    <p class="line sub">
+      {%- if let Some(guild) = p.guild %}{% if let Some(link) = m.guild_link %}<a href="{{ link }}" class="guild">&lt;{{ guild }}&gt;</a>{% else %}&lt;{{ guild }}&gt;{% endif %} · {% endif %}
+      {%- if let Some(seen) = m.last_login %}last played {{ seen }}{% if m.armory_link.is_some() %} · {% endif %}{% endif %}
+      {%- if let Some(link) = m.armory_link %}<a href="{{ link }}" class="armory" target="_blank" rel="external noopener" title="This character on Blizzard's Armory">Armory<span aria-hidden="true"> ↗</span></a>{% endif -%}
+    </p>
+  </div>
+  {% if let Some(ilvl) = p.item_level %}<p class="stat"><b>{{ ilvl }}</b><span>item level</span></p>{% endif %}
+</section>
+
+{% if !m.has_profile %}
+<p class="empty">Nothing from the Armory yet.</p>
+{% endif %}
+
+{% if m.has_profile %}
+<section class="sheet class-{{ m.class_key }}" aria-label="Gear">
+  {%- for column in doll %}
+  <ul class="slots slots-{{ loop.index }}">
+    {%- for s in column %}
+    {%- if let Some(i) = s.item %}
+    <li class="slot q-{{ i.quality }}"><i class="icon" aria-hidden="true"></i><span class="n">
+      {%- if let Some(url) = i.wowhead_url() %}<a href="{{ url }}" target="_blank" rel="external noopener" title="On Wowhead">{{ i.name }}</a>{% else %}{{ i.name }}{% endif -%}
+      <span class="s">{{ s.slot }}{% if let Some(l) = i.level %} · {{ l }}{% endif %}</span></span></li>
+    {%- else %}
+    <li class="slot empty"><i class="icon" aria-hidden="true"></i><span class="n">Empty<span class="s">{{ s.slot }}</span></span></li>
+    {%- endif %}
+    {%- endfor %}
+  </ul>
+  {%- if loop.first %}
+  <div class="figure{% if has_render() %} render{% endif %}">{% if let Some(src) = picture() %}<img src="{{ src }}" alt="{{ m.name }} {{ m.surname }}">{% endif %}</div>
+  {%- endif %}
+  {%- endfor %}
+</section>
+
+<div class="char-grid">
+  {% if !professions.is_empty() %}
+  <section class="panel">
+    <h2>Professions</h2>
+    {% for pr in professions %}
+    <div class="bar">
+      <div class="top">{{ pr.name }} <span>{% if !pr.rank.is_empty() %}<span class="rank">{{ pr.rank }}</span> · {% endif %}{{ pr.skill }} / {{ pr.max }}</span></div>
+      <div class="track"><i class="cap" style="width: {{ pr.max_pct }}%"></i><i class="fill" style="width: {{ pr.skill_pct }}%"></i><i class="tick" style="left: 25%"></i><i class="tick" style="left: 50%"></i><i class="tick" style="left: 75%"></i></div>
+    </div>
+    {% endfor %}
+    <p class="hint">Bars run to 300; the light part is what the rank allows.</p>
+  </section>
+  {% endif %}
+  {% if !talents.is_empty() %}
+  <section class="panel talents class-{{ m.class_key }}">
+    <h2>Talents</h2>
+    {% for t in talents %}
+    <div class="bar"><div class="top">{{ t.tree }} <span>{{ t.points }}</span></div><div class="track"><i class="fill" style="width: {{ t.pct }}%"></i></div></div>
+    {% endfor %}
+  </section>
+  {% endif %}
+</div>
+{% endif %}
+
+<section class="panel history class-{{ m.class_key }}">
+  <h2>History</h2>
+  <ol class="timeline">
+    {% for e in history %}
+    <li class="{{ e.kind }}"><span class="when">{{ e.when }}</span><i class="dot" aria-hidden="true"></i><span class="what">{{ e.text }}
+      {%- for i in e.gear %}{% if !loop.first %},{% endif %} <span class="q-{{ i.quality }}">{% if let Some(url) = i.wowhead_url() %}<a href="{{ url }}" target="_blank" rel="external noopener">{{ i.name }}</a>{% else %}{{ i.name }}{% endif %}</span>{% endfor %}</span></li>
+    {% endfor %}
+  </ol>
+  {% if looks.len() > 1 %}
+  <h2>Looks</h2>
+  <div class="looks">
+    {% for l in looks %}
+    <figure class="look"><img src="{{ l.url }}" alt="" loading="lazy"><figcaption>{{ l.caption }}</figcaption></figure>
+    {% endfor %}
+  </div>
+  {% endif %}
+</section>
+{% endblock %}
