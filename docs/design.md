@@ -302,8 +302,8 @@ and the cookie written back. The cookie only holds ids the browser already had, 
 nothing new.
 
 A squad can post its news to a Discord channel through a webhook (`discord.rs`, and
-`zesquad_core::discord`): a character added, a character going up a level, and new gear at the
-level cap. The Armory sync spots the last two by comparing the character as stored before a
+`zesquad_core::discord`): a character added, a character going up a level, new gear at the
+level cap, and profession ranks. The Armory sync spots the last three by comparing the character as stored before a
 fetch with the new one (`discord::news`). Only Discord's own
 webhook URLs are taken, so a squad can't make the server send requests elsewhere; the
 webhook's path is kept in `squads.discord_webhook`, and pages only ever show the end of its id,
@@ -329,6 +329,13 @@ back into an old set isn't news. At the cap there's no level to announce, so onl
 better gear never worn before gets a post ("Name has new gear"); a healing set put on for the
 evening doesn't. With no equipment snapshot yet, nothing counts as new.
 
+Professions, primary and secondary (Cooking, First Aid, Fishing), are news when a rank past
+Apprentice is trained (Journeyman, Expert, Artisan) or one reaches 300 of 300. A rank shows in
+the skill cap (75, 150, 225, 300), which only rises at a trainer, so skill points gained on the
+way aren't news, and neither is learning a new profession. With a level-up they're a
+"Professions" field on the level card, beside gear at the cap; on their own they get a card
+("Name is now an Expert in Tailoring", "Name mastered Skinning").
+
 The corner picture is the character's full-body render, cropped. Blizzard's render is a
 1600×1200 PNG with the character small in the middle, so in Discord's 80px corner it would be
 about 30px tall. zesquad downloads it (only from Blizzard's render host, at most 4 MB),
@@ -341,7 +348,8 @@ copy it cached earlier. Cards have no big picture: with one they took up most of
 
 Each card ends with a line of flavour in the footer: a welcome for a join; for a level-up a
 line for the milestone (10, 20, … 60, some per class, like a hunter's pet at 10) or else one for
-the character's class or anyone; one about loot for gear. The line is picked by hashing the
+the character's class or anyone; one about loot for gear; one about crafting (or the profession, or mastering it) for a
+profession card. The line is picked by hashing the
 name and level (or the items) rather than at random, so the same event always reads the same.
 
 With `ZESQUAD_PUBLIC_URL` and Battle.net credentials, people can log in with Battle.net

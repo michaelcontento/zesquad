@@ -11,7 +11,7 @@ use std::hash::BuildHasher;
 
 use serde_json::{Value, json};
 
-use crate::armory::{Item, Profile, new_items, talent_gains};
+use crate::armory::{Craft, CraftStep, Item, Profile, craft_gains, new_items, talent_gains};
 
 /// Hosts Discord serves webhooks on.
 const HOSTS: [&str; 4] = [
@@ -202,16 +202,19 @@ pub const MAX_LEVEL: u64 = 60;
 /// Something worth telling a squad about a character, from comparing two fetches.
 #[derive(Debug, Clone, PartialEq)]
 pub enum News {
-    /// Went up to `level`, with the gear (uncommon or better) it never wore before and the
-    /// talent points spent since.
+    /// Went up to `level`, with the gear (uncommon or better) it never wore before, the
+    /// talent points spent and the profession ranks trained since.
     Levelled {
         level: u64,
         gear: Vec<Item>,
         talents: Vec<(String, u64)>,
+        crafts: Vec<Craft>,
     },
-    /// At the level cap, put on rare or better gear it never wore before. Swapping between
-    /// sets it had on before, like a healing set, isn't news.
-    Geared { gear: Vec<Item> },
+    /// At the level cap, put on rare or better gear it never wore before, and maybe trained a
+    /// profession too. Swapping between sets it had on before, like a healing set, isn't news.
+    Geared { gear: Vec<Item>, crafts: Vec<Craft> },
+    /// Trained a profession rank or mastered one, without levelling or new gear.
+    Crafted { crafts: Vec<Craft> },
 }
 
 /// What's worth a post between the last fetch (`before`) and this one. `worn` holds the ids of
@@ -233,20 +236,22 @@ pub fn news<S: BuildHasher>(
             new_items(&after.gear, worn, min_quality)
         }
     };
+    let crafts = craft_gains(&before.professions, &after.professions);
     if level > was {
         return Some(News::Levelled {
             level,
             gear: new_gear("uncommon"),
             talents: talent_gains(&before.talents, &after.talents),
+            crafts,
         });
     }
     if was == MAX_LEVEL && level == MAX_LEVEL {
         let gear = new_gear("rare");
         if !gear.is_empty() {
-            return Some(News::Geared { gear });
+            return Some(News::Geared { gear, crafts });
         }
     }
-    None
+    (level == was && !crafts.is_empty()).then_some(News::Crafted { crafts })
 }
 
 /// A message to post: text, and optionally an embed (Discord's card with a coloured edge) and
@@ -371,18 +376,39 @@ const GEAR_SHOWN: usize = 3;
 pub fn message(news: &News, post: &Post) -> Message {
     let profile = post.profile;
     let class = profile.class.as_deref();
-    let (title, gear, talents, footer) = match news {
+    let (title, gear, talents, crafts, footer) = match news {
         News::Levelled {
             level,
             gear,
             talents,
+            crafts,
         } => (
             format!("{} reached level {level}", post.character),
             gear.as_slice(),
             talents.as_slice(),
+            crafts.as_slice(),
             level_flavour(post.character, *level, class),
         ),
-        News::Geared { gear } => {
+        News::Crafted { crafts } => {
+            let title = match crafts.as_slice() {
+                [craft] => craft_title(post.character, craft),
+                _ => format!("{} trained {} professions", post.character, crafts.len()),
+            };
+            // One craft is told by the title; several get the list.
+            let listed = if crafts.len() > 1 {
+                crafts.as_slice()
+            } else {
+                &[]
+            };
+            (
+                title,
+                &[][..],
+                &[][..],
+                listed,
+                craft_flavour(post.character, crafts),
+            )
+        }
+        News::Geared { gear, crafts } => {
             let ids: Vec<String> = gear
                 .iter()
                 .filter_map(|i| i.id)
@@ -394,6 +420,7 @@ pub fn message(news: &News, post: &Post) -> Message {
                 format!("{} has new gear", post.character),
                 gear.as_slice(),
                 &[][..],
+                crafts.as_slice(),
                 pick(GEARED, &seed),
             )
         }
@@ -412,6 +439,10 @@ pub fn message(news: &News, post: &Post) -> Message {
             .map(|(tree, points)| format!("+{points} {}", escape(tree)))
             .collect();
         fields.push(("Talents".to_owned(), gains.join("\n")));
+    }
+    if !crafts.is_empty() {
+        let lines: Vec<String> = crafts.iter().map(craft_line).collect();
+        fields.push(("Professions".to_owned(), lines.join("\n")));
     }
     Message {
         content: String::new(),
@@ -462,6 +493,121 @@ pub fn joined_card(post: &Post) -> Message {
         }),
         picture: post.picture(),
     }
+}
+
+/// "Aldric Thornwood is now an Expert in Tailoring", or "… mastered Tailoring".
+fn craft_title(character: &str, craft: &Craft) -> String {
+    let profession = escape(&craft.profession);
+    match craft.step {
+        CraftStep::Mastered => format!("{character} mastered {profession}"),
+        CraftStep::Rank(rank) => {
+            let article = if rank.starts_with(['A', 'E', 'I', 'O', 'U']) {
+                "an"
+            } else {
+                "a"
+            };
+            format!("{character} is now {article} {rank} in {profession}")
+        }
+    }
+}
+
+/// `✂️ Expert Tailoring` or `✂️ Mastered Tailoring`.
+fn craft_line(craft: &Craft) -> String {
+    let step = match craft.step {
+        CraftStep::Mastered => "Mastered",
+        CraftStep::Rank(rank) => rank,
+    };
+    format!(
+        "{} {step} {}",
+        profession_icon(&craft.profession),
+        escape(&craft.profession)
+    )
+}
+
+fn profession_icon(profession: &str) -> &'static str {
+    match profession {
+        "Alchemy" => "⚗️",
+        "Blacksmithing" => "🔨",
+        "Enchanting" => "✨",
+        "Engineering" => "⚙️",
+        "Herbalism" => "🌿",
+        "Leatherworking" => "🥾",
+        "Mining" => "⛏️",
+        "Skinning" => "🔪",
+        "Tailoring" => "✂️",
+        "Cooking" => "🍳",
+        "First Aid" => "🩹",
+        "Fishing" => "🎣",
+        _ => "📜",
+    }
+}
+
+/// A line for the crafts: one about mastering when a profession was mastered, one about the
+/// profession when it has its own lines, and a general one otherwise.
+fn craft_flavour(character: &str, crafts: &[Craft]) -> &'static str {
+    let mut seed = vec![character];
+    for craft in crafts {
+        seed.push(&craft.profession);
+        seed.push(match craft.step {
+            CraftStep::Mastered => "mastered",
+            CraftStep::Rank(rank) => rank,
+        });
+    }
+    if crafts.iter().any(|c| c.step == CraftStep::Mastered) {
+        return pick(MASTERED, &seed);
+    }
+    if let [craft] = crafts
+        && let Some(lines) = profession_lines(&craft.profession)
+    {
+        return pick(lines, &seed);
+    }
+    pick(CRAFTED, &seed)
+}
+
+const CRAFTED: &[&str] = &[
+    "Back from the trainer, lighter in the purse and heavier in the head.",
+    "A new rank, a new pile of recipes nobody has the mats for.",
+    "The trainer nodded approvingly. Probably at the gold.",
+    "Bank alt, take note: the orders are about to start.",
+    "One step closer to that recipe everyone keeps asking about.",
+    "More skill, more mats, more trips to the auction house.",
+    "The grind continues. The bags continue to be full.",
+    "Somewhere a stack of reagents just felt a chill.",
+];
+
+const MASTERED: &[&str] = &[
+    "300 of 300. The trainer has nothing left to teach.",
+    "Mastered! The guild bank is already drafting a list of requests.",
+    "Maxed out. Every skill-up after this one is just bragging.",
+    "The grind is over. The orders are just beginning.",
+    "Three hundred. Somebody frame that skill bar.",
+    "Peak craftsmanship reached. Tips are welcome, mats are required.",
+];
+
+fn profession_lines(profession: &str) -> Option<&'static [&'static str]> {
+    Some(match profession {
+        "Fishing" => &[
+            "Still no Old Crafty. But closer.",
+            "The fish of Azeroth have been warned.",
+            "Hours of staring at a bobber, now with a certificate.",
+        ],
+        "Cooking" => &[
+            "The campfire just got more popular.",
+            "Fresh buff food for everyone. Well, for whoever brings the meat.",
+            "Somewhere a boar is nervous.",
+        ],
+        "First Aid" => &[
+            "Bandages for the whole party. Please stop standing in fire.",
+            "Healer's mana bar sends its thanks.",
+            "Linen, wool, silk: all of it turned into lives saved.",
+        ],
+        "Mining" | "Herbalism" | "Skinning" => &[
+            "The nodes, herbs and hides of Azeroth are no longer safe.",
+            "Gathering is its own reward. The auction house is a second one.",
+            "Another rank, another reason to stray off the road.",
+        ],
+        _ => return None,
+    })
 }
 
 /// `🟪 Nightblade Cowl · Head`, the square in the item's quality colour.
@@ -871,6 +1017,7 @@ mod tests {
                 level: 27,
                 gear: vec![item(3, "Blue Boots", "Feet", "rare")],
                 talents: vec![("Combat".into(), 1)],
+                crafts: vec![],
             })
         );
         // Not knowing either level, or the same level below the cap, is nothing.
@@ -899,7 +1046,8 @@ mod tests {
         assert_eq!(
             news(&before, &epic, &worn),
             Some(News::Geared {
-                gear: vec![item(4, "Raid Gloves", "Hands", "epic")]
+                gear: vec![item(4, "Raid Gloves", "Hands", "epic")],
+                crafts: vec![],
             })
         );
         // Without earlier equipment there's nothing to compare with.
@@ -910,6 +1058,102 @@ mod tests {
             matches!(levelled, Some(News::Levelled { level: 60, .. })),
             "{levelled:?}"
         );
+    }
+
+    fn crafter(level: u64, professions: &[(&str, u64, u64)]) -> Profile {
+        Profile {
+            professions: professions
+                .iter()
+                .map(|(name, skill, max)| crate::armory::Profession {
+                    name: (*name).into(),
+                    skill: *skill,
+                    max: *max,
+                })
+                .collect(),
+            ..profile(level, vec![], &[])
+        }
+    }
+
+    fn craft(profession: &str, step: CraftStep) -> Craft {
+        Craft {
+            profession: profession.into(),
+            step,
+        }
+    }
+
+    #[test]
+    fn profession_ranks_are_news_at_any_level() {
+        let before = crafter(30, &[("Tailoring", 150, 150), ("Fishing", 74, 75)]);
+        let trained = crafter(30, &[("Tailoring", 150, 225), ("Fishing", 74, 75)]);
+        let expert = vec![craft("Tailoring", CraftStep::Rank("Expert"))];
+        assert_eq!(
+            news(&before, &trained, &HashSet::new()),
+            Some(News::Crafted {
+                crafts: expert.clone()
+            })
+        );
+        // With a level-up they go on the level card.
+        let levelled = Profile {
+            level: Some(31),
+            ..crafter(30, &[("Tailoring", 150, 225), ("Fishing", 74, 75)])
+        };
+        let Some(News::Levelled { crafts, .. }) = news(&before, &levelled, &HashSet::new()) else {
+            panic!("no level-up");
+        };
+        assert_eq!(crafts, expert);
+        // Skill points alone aren't news, at the cap neither.
+        let skilled = crafter(30, &[("Tailoring", 151, 150), ("Fishing", 75, 75)]);
+        assert_eq!(news(&before, &skilled, &HashSet::new()), None);
+        let capped = crafter(60, &[("Fishing", 1, 75)]);
+        assert_eq!(news(&capped, &capped, &[1].into()), None);
+        assert_eq!(
+            news(&capped, &crafter(60, &[("Fishing", 1, 150)]), &[1].into()),
+            Some(News::Crafted {
+                crafts: vec![craft("Fishing", CraftStep::Rank("Journeyman"))]
+            })
+        );
+    }
+
+    #[test]
+    fn profession_cards() {
+        let after = profile(30, vec![], &[]);
+        let card = |crafts: Vec<Craft>| {
+            message(&News::Crafted { crafts }, &post(&after, None)).json()["embeds"][0].clone()
+        };
+        let one = card(vec![craft("Tailoring", CraftStep::Rank("Expert"))]);
+        assert_eq!(
+            one["title"],
+            "Aldric Thornwood is now an Expert in Tailoring"
+        );
+        assert_eq!(one.get("fields"), None, "the title tells it");
+        let one = card(vec![craft("Fishing", CraftStep::Rank("Journeyman"))]);
+        assert_eq!(
+            one["title"],
+            "Aldric Thornwood is now a Journeyman in Fishing"
+        );
+        let mastered = card(vec![craft("Skinning", CraftStep::Mastered)]);
+        assert_eq!(mastered["title"], "Aldric Thornwood mastered Skinning");
+        assert!(MASTERED.contains(&mastered["footer"]["text"].as_str().unwrap()));
+        let two = card(vec![
+            craft("Tailoring", CraftStep::Rank("Artisan")),
+            craft("First Aid", CraftStep::Mastered),
+        ]);
+        assert_eq!(two["title"], "Aldric Thornwood trained 2 professions");
+        assert_eq!(two["fields"][0]["name"], "Professions");
+        assert_eq!(
+            two["fields"][0]["value"],
+            "✂️ Artisan Tailoring\n🩹 Mastered First Aid"
+        );
+        // On a level card they're a field next to gear and talents.
+        let news = News::Levelled {
+            level: 31,
+            gear: vec![],
+            talents: vec![("Combat".into(), 1)],
+            crafts: vec![craft("Cooking", CraftStep::Rank("Expert"))],
+        };
+        let card = message(&news, &post(&after, None)).json()["embeds"][0].clone();
+        assert_eq!(card["fields"][1]["name"], "Professions");
+        assert_eq!(card["fields"][1]["value"], "🍳 Expert Cooking");
     }
 
     fn post<'a>(profile: &'a Profile, link: Option<&'a str>) -> Post<'a> {
@@ -957,6 +1201,7 @@ mod tests {
             level: 27,
             gear,
             talents: vec![("Combat".into(), 1)],
+            crafts: vec![],
         };
         let body = message(&news, &post(&after, Some("https://zesquad.example/s/abc"))).json();
         assert_eq!(body.get("content"), None);
@@ -993,6 +1238,7 @@ mod tests {
             level: 30,
             gear: vec![],
             talents: vec![],
+            crafts: vec![],
         };
         let message = message(
             &news,
@@ -1020,6 +1266,7 @@ mod tests {
         let after = profile(60, vec![], &[]);
         let news = News::Geared {
             gear: vec![item(4, "Raid Gloves", "Hands", "epic")],
+            crafts: vec![],
         };
         let post = Post {
             render: Some(RENDER),
@@ -1075,6 +1322,7 @@ mod tests {
             level: 27,
             gear: vec![],
             talents: vec![],
+            crafts: vec![],
         };
         assert_eq!(
             message(&news, &post(&monk, None)).json()["embeds"][0].get("color"),

@@ -191,7 +191,10 @@ with made-up values and the `_links` / `href` fields left out:
 - **specializations**: `specialization_groups[] {is_active, specializations[] {specialization_name,
   spent_points, talents[] {talent {name}, talent_rank, spell_tooltip}}}`, the Classic talent trees.
 - **professions**: `primaries[]` / `secondaries[]` with `profession {name}` and
-  `tiers[] {skill_points, max_skill_points}`.
+  `tiers[] {skill_points, max_skill_points, known_recipes[]}`, one tier per profession on
+  Forever. `max_skill_points` is the trained rank's cap, as in Classic: 75 Apprentice, 150
+  Journeyman, 225 Expert, 300 Artisan. Live responses had exactly these four values, for
+  primaries and secondaries (checked 2026-11-29).
 
 Character renders: `character-media` lists `avatar`, `inset`, `main` image URLs, generated on
 logout. The URL is built from the character id, so it stays the same when the render changes.

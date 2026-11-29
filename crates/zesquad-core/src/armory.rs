@@ -335,6 +335,62 @@ pub fn talent_gains(before: &[(String, u64)], after: &[(String, u64)]) -> Vec<(S
     gains
 }
 
+/// The skill cap of the last rank, Artisan. Reaching it is mastering the profession.
+pub const ARTISAN_MAX: u64 = 300;
+
+/// The rank a profession's skill cap stands for, from Apprentice (75) to Artisan (300).
+#[must_use]
+pub fn rank(max_skill: u64) -> Option<&'static str> {
+    Some(match max_skill {
+        75 => "Apprentice",
+        150 => "Journeyman",
+        225 => "Expert",
+        ARTISAN_MAX => "Artisan",
+        _ => return None,
+    })
+}
+
+/// Progress in a profession worth telling a squad.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Craft {
+    pub profession: String,
+    pub step: CraftStep,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CraftStep {
+    /// Trained a rank past Apprentice: `Journeyman`, `Expert` or `Artisan`.
+    Rank(&'static str),
+    /// Reached the Artisan cap, 300 of 300.
+    Mastered,
+}
+
+/// Ranks trained and professions mastered since `before`, primaries first. The rank shows in
+/// the skill cap, which only goes up at a trainer, so skill points gained on the way don't
+/// count. A profession `before` doesn't have is left out: learning one is Apprentice, and a
+/// missing document would make every profession look new.
+#[must_use]
+pub fn craft_gains(before: &[Profession], after: &[Profession]) -> Vec<Craft> {
+    after
+        .iter()
+        .filter_map(|p| {
+            let was = before.iter().find(|b| b.name == p.name)?;
+            let step = if p.max == ARTISAN_MAX && p.skill >= ARTISAN_MAX && was.skill < ARTISAN_MAX
+            {
+                CraftStep::Mastered
+            } else if p.max > was.max && p.max > 75 {
+                CraftStep::Rank(rank(p.max)?)
+            } else {
+                return None;
+            };
+            Some(Craft {
+                profession: p.name.clone(),
+                step,
+            })
+        })
+        .collect()
+}
+
 fn pets(doc: &Value) -> Vec<Pet> {
     let mut pets: Vec<Pet> = doc["hunter_pets"]
         .as_array()
@@ -369,6 +425,57 @@ mod tests {
             docs.set(e, fixture(e.as_str()));
         }
         docs
+    }
+
+    fn prof(name: &str, skill: u64, max: u64) -> Profession {
+        Profession {
+            name: name.into(),
+            skill,
+            max,
+        }
+    }
+
+    #[test]
+    fn ranks_and_mastery_are_craft_gains() {
+        let before = [
+            prof("Tailoring", 148, 150),
+            prof("Skinning", 299, 300),
+            prof("Cooking", 70, 75),
+            prof("Fishing", 10, 75),
+        ];
+        let after = [
+            prof("Tailoring", 150, 225),
+            prof("Skinning", 300, 300),
+            prof("Cooking", 75, 150),
+            prof("Fishing", 40, 75),
+            prof("Mining", 1, 75),
+        ];
+        assert_eq!(
+            craft_gains(&before, &after),
+            [
+                Craft {
+                    profession: "Tailoring".into(),
+                    step: CraftStep::Rank("Expert")
+                },
+                Craft {
+                    profession: "Skinning".into(),
+                    step: CraftStep::Mastered
+                },
+                Craft {
+                    profession: "Cooking".into(),
+                    step: CraftStep::Rank("Journeyman")
+                },
+            ]
+        );
+        // Nothing new, nothing known before, or a profession dropped: nothing.
+        assert_eq!(craft_gains(&after, &after), []);
+        assert_eq!(craft_gains(&[], &after), []);
+        assert_eq!(craft_gains(&after, &[]), []);
+        // A cap that isn't a rank isn't news.
+        assert_eq!(
+            craft_gains(&[prof("Odd", 1, 150)], &[prof("Odd", 1, 175)]),
+            []
+        );
     }
 
     #[test]

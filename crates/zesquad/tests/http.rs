@@ -45,6 +45,9 @@ struct Fake {
     gear: Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
     /// Talent points the known character spent in Combat on top of the fixture's.
     talents: Arc<AtomicU64>,
+    /// Skill points and cap of the known character's professions, by name, instead of the
+    /// fixture's.
+    professions: Arc<std::sync::Mutex<std::collections::HashMap<String, (u64, u64)>>>,
     /// Messages posted to the fake Discord: the webhook path (with query) and the JSON body.
     discord: Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>,
     /// The picture uploaded with each of those messages, if any.
@@ -415,6 +418,18 @@ fn fake_character(
             let combat = &mut doc["specialization_groups"][1]["specializations"][1];
             let points = combat["spent_points"].as_u64().unwrap();
             combat["spent_points"] = (points + fake.talents.load(Ordering::SeqCst)).into();
+        }
+        Endpoint::Professions => {
+            let skills = fake.professions.lock().unwrap();
+            for kind in ["primaries", "secondaries"] {
+                for p in doc[kind].as_array_mut().unwrap() {
+                    let name = p["profession"]["name"].as_str().unwrap().to_owned();
+                    if let Some((skill, max)) = skills.get(&name) {
+                        p["tiers"][0]["skill_points"] = (*skill).into();
+                        p["tiers"][0]["max_skill_points"] = (*max).into();
+                    }
+                }
+            }
         }
         _ => {}
     }
@@ -1593,6 +1608,63 @@ async fn at_max_level_only_new_good_gear_is_posted() {
         4,
         "{:?}",
         app.fake.discord_messages()
+    );
+}
+
+#[tokio::test]
+async fn profession_ranks_are_posted() {
+    let app = app(true).await;
+    let squad = app.squad("Raiders").await;
+    let url = format!("https://discord.com/api/webhooks/{WEBHOOK_ID}/{WEBHOOK_TOKEN}");
+    app.post(&format!("{squad}/discord"), &[("webhook", url.as_str())])
+        .await;
+    app.add(&squad, "Aldric-Thornwood", "").await;
+    let page = app.wait_for(&squad, "Level 26").await;
+    let member = member_id(&page, 0);
+    app.discord_messages(2).await;
+    let set = |name: &str, skill, max| {
+        app.fake
+            .professions
+            .lock()
+            .unwrap()
+            .insert(name.to_owned(), (skill, max));
+    };
+
+    // Skill points alone aren't news.
+    set("Skinning", 170, 225);
+    app.refresh_quietly(&squad, &member).await;
+    assert_eq!(app.fake.discord_messages().len(), 2);
+
+    // Training the next rank is, at any level.
+    set("Skinning", 225, 300);
+    app.post(&format!("{squad}/characters/{member}/refresh"), &[])
+        .await;
+    assert_eq!(
+        app.discord_messages(3).await[2],
+        "Aldric Thornwood is now an Artisan in Skinning"
+    );
+    assert_eq!(app.fake.discord_picture(2), Some(cropped_render()));
+
+    // Together with a level-up it goes on the level card, secondaries too.
+    set("Cooking", 75, 150);
+    app.fake.level.store(27, Ordering::SeqCst);
+    app.post(&format!("{squad}/characters/{member}/refresh"), &[])
+        .await;
+    assert_eq!(
+        app.discord_messages(4).await[3],
+        "Aldric Thornwood reached level 27"
+    );
+    let card = app.fake.discord_embed(3);
+    assert_eq!(card["fields"][0]["name"], "Professions");
+    assert_eq!(card["fields"][0]["value"], "🍳 Journeyman Cooking");
+
+    // And so is reaching 300.
+    set("Skinning", 300, 300);
+    app.post(&format!("{squad}/characters/{member}/refresh"), &[])
+        .await;
+    assert_eq!(
+        app.discord_messages(5).await[4],
+        "Aldric Thornwood mastered Skinning"
     );
 }
 
