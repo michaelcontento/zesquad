@@ -101,8 +101,8 @@ pub fn router(state: AppState) -> Router {
         .route("/s/{squad}/tags/{tag}/colour", post(set_colour))
         .route("/s/{squad}/characters/{id}/delete", post(remove_character))
         .route("/s/{squad}/characters/{id}/refresh", post(refresh))
-        .route("/s/{squad}/c/{id}", get(character_page))
-        .route("/s/{squad}/c/{id}/looks/{look}", get(character_look))
+        .route("/s/{squad}/c/{page}", get(character_page))
+        .route("/s/{squad}/c/{page}/looks/{look}", get(character_look))
         .fallback(|| async { AppError::NotFound })
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
@@ -336,8 +336,8 @@ pub fn armory_url(region: Region, name: &str, surname: &str) -> String {
 
 /// A squad's character's page.
 #[must_use]
-pub fn character_path(squad_id: &str, character_id: i64) -> String {
-    format!("{}/c/{character_id}", squad_path(squad_id))
+pub fn character_path(squad_id: &str, page_id: &str) -> String {
+    format!("{}/c/{}", squad_path(squad_id), urlencode(page_id))
 }
 
 /// A squad's page; every form on it posts below this.
@@ -434,6 +434,8 @@ type Result<T> = std::result::Result<T, AppError>;
 
 pub struct MemberView {
     pub id: i64,
+    /// The id in its page's URL.
+    pub page_id: String,
     pub name: String,
     pub surname: String,
     /// From the Armory first, then the typed ones.
@@ -477,6 +479,7 @@ impl MemberView {
             armory_link,
             has_profile: m.armory.answered,
             id: m.id,
+            page_id: m.page_id,
             class_key: profile.class_key(),
             last_login: profile.last_login_ms.map(|ms| ago(now - ms / 1000)),
             checked: m.fetched_at.map(|t| ago(now - t)),
@@ -628,8 +631,8 @@ impl Roster {
 
     /// A character's page, when characters are linked.
     #[must_use]
-    pub fn character_link(&self, id: i64) -> Option<String> {
-        self.linked.then(|| character_path(&self.squad_id, id))
+    pub fn character_link(&self, page_id: &str) -> Option<String> {
+        self.linked.then(|| character_path(&self.squad_id, page_id))
     }
 
     /// While anything is waiting for its first fetch, the page polls for the result.
@@ -1195,6 +1198,7 @@ fn example_roster() -> Roster {
         };
         let m = db::Member {
             id,
+            page_id: String::new(),
             name: name.into(),
             surname: surname.into(),
             tags: tags
@@ -2018,20 +2022,38 @@ fn day(at: i64, now: i64) -> String {
 /// How many history entries the page shows.
 const HISTORY_SHOWN: usize = 60;
 
+#[derive(Deserialize)]
+struct PagePath {
+    page: String,
+}
+
+/// The renders of a character the squad may see, newest first: the ones kept since it added
+/// the character, and the newest, which is how the character looks now.
+fn visible_renders(renders: Vec<db::Render>, added_at: i64) -> Vec<db::Render> {
+    renders
+        .into_iter()
+        .enumerate()
+        .filter(|(i, r)| *i == 0 || r.fetched_at >= added_at)
+        .map(|(_, r)| r)
+        .collect()
+}
+
+/// A character's page. It shows only what happened since the squad added the character:
+/// what came before was seen because some other squad had it, and isn't this squad's to know.
 async fn character_page(
     State(state): State<AppState>,
     nav: Nav,
     CanView(access): CanView,
-    Path(path): Path<CharacterPath>,
+    Path(path): Path<PagePath>,
 ) -> Result<CharacterPage> {
     let squad = &access.squad;
-    let (region, key, added_at) = db::character_key(&state.db, &squad.id, path.id)
+    let character = db::character_by_page(&state.db, &squad.id, &path.page)
         .await?
         .ok_or(AppError::NotFound)?;
     let member = db::members(&state.db, &state.armory_cache, &squad.id)
         .await?
         .into_iter()
-        .find(|m| m.id == path.id)
+        .find(|m| m.id == character.id)
         .ok_or(AppError::NotFound)?;
     let now = db::now();
     let colours = Colours(db::tag_colours(&state.db, &squad.id).await?);
@@ -2039,14 +2061,14 @@ async fn character_page(
         member,
         now,
         &colours,
-        state.armory_enabled.then_some(region),
+        state.armory_enabled.then_some(character.region),
     );
     let (doll, professions, talents) = sheet(&m.profile);
-    let kept = db::character_snapshots(&state.db, region, &key).await?;
-    let history = history_view(&kept, (added_at, &squad.name), now);
-    let base = character_path(&squad.id, path.id);
-    let mut looks: Vec<LookView> = db::renders(&state.db, region, &key)
-        .await?
+    let kept = db::character_snapshots(&state.db, character.region, &character.key).await?;
+    let history = history_view(&kept, (character.added_at, &squad.name), now);
+    let base = character_path(&squad.id, &m.page_id);
+    let renders = db::renders(&state.db, character.region, &character.key).await?;
+    let mut looks: Vec<LookView> = visible_renders(renders, character.added_at)
         .into_iter()
         .map(|r| LookView {
             url: format!("{base}/looks/{}.png", r.id),
@@ -2074,6 +2096,17 @@ async fn character_page(
         history,
         looks,
     })
+}
+
+/// The character's level at `at`: the last one seen by then, or else the first seen after
+/// (a character is added before its first fetch).
+fn level_at(levels: &[(i64, u64)], at: i64) -> Option<u64> {
+    levels
+        .iter()
+        .rev()
+        .find(|(seen, _)| *seen <= at)
+        .or(levels.first())
+        .map(|(_, level)| *level)
 }
 
 /// The character sheet, profession bars and talent bars of a profile.
@@ -2120,25 +2153,17 @@ fn sheet(profile: &Profile) -> ([Vec<SlotView>; 3], Vec<ProfessionView>, Vec<Tal
     (doll, professions, talents)
 }
 
-/// The newest [`HISTORY_SHOWN`] events of the snapshots, with the squad adding the character
-/// (`added`: when, and the squad's name).
+/// The newest [`HISTORY_SHOWN`] events of the snapshots since the squad added the character
+/// (`added`: when, and the squad's name), ending with its adding.
 fn history_view(kept: &db::CharacterSnapshots, added: (i64, &str), now: i64) -> Vec<EntryView> {
     use zesquad_core::armory::CraftStep;
     use zesquad_core::history::{Event, history};
 
     let mut entries: Vec<(i64, EntryView)> =
-        history(&kept.levels, &kept.equipment, &kept.professions)
+        history(&kept.levels, &kept.equipment, &kept.professions, added.0)
             .into_iter()
             .map(|entry| {
                 let (kind, text, gear) = match entry.event {
-                    Event::FirstSeen { level } => (
-                        "seen",
-                        level.map_or_else(
-                            || "First seen".to_owned(),
-                            |level| format!("First seen, at level {level}"),
-                        ),
-                        Vec::new(),
-                    ),
                     Event::Levelled { level } => {
                         ("level", format!("Reached level {level}"), Vec::new())
                     }
@@ -2169,7 +2194,10 @@ fn history_view(kept: &db::CharacterSnapshots, added: (i64, &str), now: i64) -> 
         EntryView {
             when: day(added.0, now),
             kind: "join",
-            text: format!("Added to {}", added.1),
+            text: match level_at(&kept.levels, added.0) {
+                Some(level) => format!("Added to {} at level {level}", added.1),
+                None => format!("Added to {}", added.1),
+            },
             gear: Vec::new(),
         },
     ));
@@ -2184,7 +2212,7 @@ fn history_view(kept: &db::CharacterSnapshots, added: (i64, &str), now: i64) -> 
 
 #[derive(Deserialize)]
 struct LookPath {
-    id: i64,
+    page: String,
     look: String,
 }
 
@@ -2199,10 +2227,17 @@ async fn character_look(
         .strip_suffix(".png")
         .and_then(|id| id.parse::<i64>().ok())
         .ok_or(AppError::NotFound)?;
-    let (region, key, _) = db::character_key(&state.db, &access.squad.id, path.id)
+    let character = db::character_by_page(&state.db, &access.squad.id, &path.page)
         .await?
         .ok_or(AppError::NotFound)?;
-    let png = db::render_png(&state.db, region, &key, Some(look))
+    let renders = db::renders(&state.db, character.region, &character.key).await?;
+    if !visible_renders(renders, character.added_at)
+        .iter()
+        .any(|r| r.id == look)
+    {
+        return Err(AppError::NotFound);
+    }
+    let png = db::render_png(&state.db, character.region, &character.key, Some(look))
         .await?
         .ok_or(AppError::NotFound)?;
     Ok((

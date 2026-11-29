@@ -826,6 +826,15 @@ impl App {
 }
 
 /// The id of the n-th member on a page, from its `id="member-<id>"`.
+/// The link to the `n`th character's page on a roster page.
+fn character_page(page: &str, n: usize) -> String {
+    page.split("<h2 class=\"name\"><a href=\"")
+        .nth(n + 1)
+        .and_then(|s| s.split('"').next())
+        .unwrap()
+        .to_owned()
+}
+
 fn member_id(page: &str, n: usize) -> String {
     page.split("id=\"member-")
         .nth(n + 1)
@@ -1437,7 +1446,11 @@ async fn a_squad_posts_joins_and_level_ups_to_discord() {
     assert_eq!(messages[2], "Aldric Thornwood reached level 27");
     let card = app.fake.discord_embed(2);
     // The title opens the character's page, the squad its own.
-    assert_eq!(card["url"], format!("{PUBLIC_URL}/s/{id}/c/{member}"));
+    let roster = app.get(&squad).await.1;
+    assert_eq!(
+        card["url"],
+        format!("{PUBLIC_URL}{}", character_page(&roster, 0))
+    );
     assert_eq!(card["author"]["name"], "Thursday raiders");
     assert_eq!(card["author"]["url"], format!("{PUBLIC_URL}/s/{id}"));
     assert_eq!(card["color"], 0x00ff_f468, "a rogue's yellow");
@@ -1535,12 +1548,11 @@ async fn a_character_has_a_page() {
     app.add(&squad, "Aldric-Thornwood", "").await;
     let page = app.wait_for(&squad, "Level 26").await;
     let member = member_id(&page, 0);
-    let path = format!("{squad}/c/{member}");
-    // The roster links to it.
-    assert!(
-        page.contains(&format!("<a href=\"{path}\">Aldric")),
-        "{page}"
-    );
+    // The roster links to it, by an id that isn't the character's number.
+    let path = character_page(&page, 0);
+    let page_id = path.rsplit('/').next().unwrap();
+    assert_eq!(page_id.len(), 16, "{path}");
+    assert_ne!(page_id, member);
 
     let (status, page) = app.get(&path).await;
     assert_eq!(status, StatusCode::OK);
@@ -1554,8 +1566,7 @@ async fn a_character_has_a_page() {
         // Skinning 158 of 225: Expert.
         "Skinning <span><span class=\"rank\">Expert</span> · 158 / 225</span>",
         "Combat <span>17</span>",
-        "First seen, at level 26",
-        "Added to Raiders",
+        "Added to Raiders at level 26",
     ] {
         assert!(page.contains(shown), "missing {shown:?} in {page}");
     }
@@ -1598,14 +1609,82 @@ async fn a_character_has_a_page() {
     // Only the squad's own characters and their renders.
     let other = app.squad("Others").await;
     for path in [
-        format!("{other}/c/{member}"),
-        format!("{other}/c/{member}/looks/{look}"),
-        format!("{squad}/c/999999"),
-        format!("{squad}/c/{member}/looks/999999.png"),
-        format!("{squad}/c/{member}/looks/x"),
+        format!("{other}/c/{page_id}"),
+        format!("{other}/c/{page_id}/looks/{look}"),
+        format!("{squad}/c/{member}"),
+        format!("{squad}/c/0000000000000000"),
+        format!("{path}/looks/999999.png"),
+        format!("{path}/looks/x"),
     ] {
         assert_eq!(app.get(&path).await.0, StatusCode::NOT_FOUND, "{path}");
     }
+}
+
+#[tokio::test]
+async fn a_squad_sees_nothing_from_before_it_added_a_character() {
+    let app = app(true).await;
+    // One squad has had the character for a while: levelled, new gear, a new look.
+    let first = app.squad("First").await;
+    app.add(&first, "Aldric-Thornwood", "").await;
+    let page = app.wait_for(&first, "Level 26").await;
+    let member = member_id(&page, 0);
+    app.fake.level.store(27, Ordering::SeqCst);
+    app.fake.render_changed.store(true, Ordering::SeqCst);
+    app.fake.gear.lock().unwrap().push(equipped(
+        9001,
+        "Gloves of the Quiet Lantern",
+        "Hands",
+        "rare",
+    ));
+    app.post(&format!("{first}/characters/{member}/refresh"), &[])
+        .await;
+    let page = app.wait_for(&first, "Level 27").await;
+    let (_, first_page) = app.get(&character_page(&page, 0)).await;
+    assert!(first_page.contains("Reached level 27"), "{first_page}");
+    assert!(first_page.contains(">Looks<"), "{first_page}");
+    // The oldest look comes first in the strip.
+    let old_look = first_page
+        .split(">Looks<")
+        .nth(1)
+        .unwrap()
+        .split("/looks/")
+        .nth(1)
+        .and_then(|s| s.split('"').next())
+        .unwrap()
+        .to_owned();
+
+    // Times are in seconds: the next squad adds it a second later.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let second = app.squad("Second").await;
+    app.add(&second, "Aldric-Thornwood", "").await;
+    let page = app.wait_for(&second, "Level 27").await;
+    let path = character_page(&page, 0);
+    let (_, second_page) = app.get(&path).await;
+    // It starts where the squad came in, and only the current look is shown.
+    assert!(
+        second_page.contains("Added to Second at level 27"),
+        "{second_page}"
+    );
+    for hidden in ["Reached level 27", "Put on", "First", ">Looks<"] {
+        assert!(!second_page.contains(hidden), "{hidden:?} in {second_page}");
+    }
+    let id = |page: &str| {
+        page.split("/looks/")
+            .nth(1)
+            .and_then(|s| s.split('"').next())
+            .unwrap()
+            .to_owned()
+    };
+    let now = id(&second_page);
+    assert_ne!(now, old_look);
+    assert_eq!(
+        app.get(&format!("{path}/looks/{now}")).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        app.get(&format!("{path}/looks/{old_look}")).await.0,
+        StatusCode::NOT_FOUND
+    );
 }
 
 #[tokio::test]

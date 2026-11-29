@@ -15,10 +15,6 @@ pub struct Entry {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
-    /// The first fetch zesquad kept, at that level.
-    FirstSeen {
-        level: Option<u64>,
-    },
     Levelled {
         level: u64,
     },
@@ -31,30 +27,17 @@ pub enum Event {
     },
 }
 
-/// The events in a character's snapshots, newest first. Each list is one endpoint's
-/// snapshots, oldest first, with when they were fetched.
+/// The events in a character's snapshots from `since` on, newest first. Each list is one
+/// endpoint's snapshots, oldest first, with when they were fetched. Earlier snapshots still
+/// count as what came before: gear worn before `since` isn't new after it.
 #[must_use]
 pub fn history(
     levels: &[(i64, u64)],
     equipment: &[(i64, Vec<Item>)],
     professions: &[(i64, Vec<Profession>)],
+    since: i64,
 ) -> Vec<Entry> {
     let mut entries = Vec::new();
-    let first = [
-        levels.first().map(|l| l.0),
-        equipment.first().map(|e| e.0),
-        professions.first().map(|p| p.0),
-    ]
-    .into_iter()
-    .flatten()
-    .min();
-    if let Some(at) = first {
-        let level = levels.first().filter(|l| l.0 == at).map(|l| l.1);
-        entries.push(Entry {
-            at,
-            event: Event::FirstSeen { level },
-        });
-    }
     for pair in levels.windows(2) {
         let ((_, was), (at, level)) = (pair[0], pair[1]);
         if level > was {
@@ -85,9 +68,9 @@ pub fn history(
             });
         }
     }
+    entries.retain(|e| e.at >= since);
     // Newest first; at the same time, levels before gear before crafts, as the cards read.
     let rank = |e: &Event| match e {
-        Event::FirstSeen { .. } => 3,
         Event::Crafted { .. } => 2,
         Event::Geared { .. } => 1,
         Event::Levelled { .. } => 0,
@@ -133,7 +116,7 @@ mod tests {
         ];
         let professions = [(10, tailoring(70, 75)), (40, tailoring(75, 150))];
         assert_eq!(
-            history(&levels, &equipment, &professions),
+            history(&levels, &equipment, &professions, 0),
             [
                 Entry {
                     at: 40,
@@ -158,9 +141,24 @@ mod tests {
                         gear: vec![item(2, "rare")]
                     }
                 },
+            ]
+        );
+        // From a later time on, only what happened since; the earlier gear still isn't new.
+        assert_eq!(
+            history(&levels, &equipment, &professions, 35),
+            [
                 Entry {
-                    at: 10,
-                    event: Event::FirstSeen { level: Some(11) }
+                    at: 40,
+                    event: Event::Levelled { level: 13 }
+                },
+                Entry {
+                    at: 40,
+                    event: Event::Crafted {
+                        craft: Craft {
+                            profession: "Tailoring".into(),
+                            step: CraftStep::Rank("Journeyman")
+                        }
+                    }
                 },
             ]
         );
@@ -168,6 +166,6 @@ mod tests {
 
     #[test]
     fn nothing_kept_is_no_history() {
-        assert_eq!(history(&[], &[], &[]), []);
+        assert_eq!(history(&[], &[], &[], 0), []);
     }
 }

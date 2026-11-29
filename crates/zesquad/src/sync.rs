@@ -125,9 +125,7 @@ impl Syncer {
             }
             let squad = &join.squad;
             let link = self.discord.squad_link(&squad.squad_id);
-            let page = self
-                .discord
-                .character_link(&squad.squad_id, squad.character_id);
+            let page = self.discord.character_link(&squad.squad_id, &squad.page_id);
             let profile = db::armory_profile(&self.db, join.region, &join.char_key).await?;
             let message = if profile.level.is_some() {
                 let render = db::render_png(&self.db, join.region, &join.char_key, None).await?;
@@ -196,9 +194,7 @@ impl Syncer {
         let render = db::render_png(&self.db, region, key, None).await?;
         for squad in squads {
             let link = self.discord.squad_link(&squad.squad_id);
-            let page = self
-                .discord
-                .character_link(&squad.squad_id, squad.character_id);
+            let page = self.discord.character_link(&squad.squad_id, &squad.page_id);
             let message = discord::message(
                 news,
                 &discord::Post {

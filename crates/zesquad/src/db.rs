@@ -113,9 +113,9 @@ pub async fn set_webhook(
 pub struct DiscordSquad {
     pub squad_id: String,
     pub squad_name: String,
-    /// The character as the squad shows it, "Name Surname", and its id there.
+    /// The character as the squad shows it, "Name Surname", and the id of its page there.
     pub character: String,
-    pub character_id: i64,
+    pub page_id: String,
     pub webhook: Webhook,
 }
 
@@ -129,8 +129,8 @@ pub async fn discord_squads_with(
     region: Region,
     key: &str,
 ) -> anyhow::Result<Vec<DiscordSquad>> {
-    let rows: Vec<(String, String, i64, String, String, String)> = sqlx::query_as(
-        "SELECT s.id, s.name, c.id, c.name, c.surname, s.discord_webhook
+    let rows: Vec<(String, String, Option<String>, String, String, String)> = sqlx::query_as(
+        "SELECT s.id, s.name, c.page_id, c.name, c.surname, s.discord_webhook
          FROM characters c JOIN squads s ON s.id = c.squad_id
          WHERE c.region = ? AND c.char_key = ? AND s.discord_webhook IS NOT NULL
          ORDER BY s.id",
@@ -141,17 +141,15 @@ pub async fn discord_squads_with(
     .await?;
     Ok(rows
         .into_iter()
-        .filter_map(
-            |(squad_id, squad_name, character_id, name, surname, path)| {
-                Some(DiscordSquad {
-                    webhook: Webhook::from_path(&path).ok()?,
-                    squad_id,
-                    squad_name,
-                    character: format!("{name} {surname}"),
-                    character_id,
-                })
-            },
-        )
+        .filter_map(|(squad_id, squad_name, page_id, name, surname, path)| {
+            Some(DiscordSquad {
+                webhook: Webhook::from_path(&path).ok()?,
+                squad_id,
+                squad_name,
+                character: format!("{name} {surname}"),
+                page_id: page_id.unwrap_or_default(),
+            })
+        })
         .collect())
 }
 
@@ -183,10 +181,11 @@ pub async fn pending_joins(db: &SqlitePool) -> anyhow::Result<Vec<PendingJoin>> 
         String,
         String,
         Option<String>,
+        Option<String>,
     );
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT c.id, c.region, c.char_key, a.status, c.added_at, s.id, s.name, c.name, c.surname,
-                s.discord_webhook
+                s.discord_webhook, c.page_id
          FROM characters c
          JOIN squads s ON s.id = c.squad_id
          JOIN armory a ON a.region = c.region AND a.char_key = c.char_key
@@ -196,7 +195,8 @@ pub async fn pending_joins(db: &SqlitePool) -> anyhow::Result<Vec<PendingJoin>> 
     .fetch_all(db)
     .await?;
     let mut joins = Vec::new();
-    for (id, region, char_key, status, added_at, squad_id, squad_name, name, surname, hook) in rows
+    for (id, region, char_key, status, added_at, squad_id, squad_name, name, surname, hook, page) in
+        rows
     {
         let webhook = hook.as_deref().map(Webhook::from_path).and_then(Result::ok);
         let (Ok(region), Some(webhook)) = (Region::try_from(region), webhook) else {
@@ -214,7 +214,7 @@ pub async fn pending_joins(db: &SqlitePool) -> anyhow::Result<Vec<PendingJoin>> 
                 squad_id,
                 squad_name,
                 character: format!("{name} {surname}"),
-                character_id: id,
+                page_id: page.unwrap_or_default(),
                 webhook,
             },
         });
@@ -276,25 +276,41 @@ pub async fn worn_items(
         .collect())
 }
 
-/// Where a squad's character is on the Armory, and when it was added: `(region, key,
-/// added_at)`. Nothing for a character that isn't in the squad.
+/// A squad's character, found by the id in its page's URL.
+pub struct CharacterRef {
+    pub id: i64,
+    pub region: Region,
+    pub key: String,
+    /// When the squad added it; its page shows nothing from before.
+    pub added_at: i64,
+}
+
+/// The squad's character with this page id; nothing for one the squad doesn't have.
 ///
 /// # Errors
 ///
 /// On database errors.
-pub async fn character_key(
+pub async fn character_by_page(
     db: &SqlitePool,
     squad_id: &str,
-    id: i64,
-) -> anyhow::Result<Option<(Region, String, i64)>> {
-    let row: Option<(String, String, i64)> = sqlx::query_as(
-        "SELECT region, char_key, added_at FROM characters WHERE squad_id = ? AND id = ?",
+    page_id: &str,
+) -> anyhow::Result<Option<CharacterRef>> {
+    let row: Option<(i64, String, String, i64)> = sqlx::query_as(
+        "SELECT id, region, char_key, added_at FROM characters
+         WHERE squad_id = ? AND page_id = ?",
     )
     .bind(squad_id)
-    .bind(id)
+    .bind(page_id)
     .fetch_optional(db)
     .await?;
-    Ok(row.and_then(|(region, key, added)| Some((Region::try_from(region).ok()?, key, added))))
+    Ok(row.and_then(|(id, region, key, added_at)| {
+        Some(CharacterRef {
+            id,
+            region: Region::try_from(region).ok()?,
+            key,
+            added_at,
+        })
+    }))
 }
 
 /// A character's snapshots that tell its history, each oldest first with when it was
@@ -1018,8 +1034,9 @@ pub async fn add_character(
 ) -> anyhow::Result<bool> {
     let mut tx = begin_write(db).await?;
     let inserted = sqlx::query(
-        "INSERT INTO characters (squad_id, region, name, surname, char_key, added_at, announce_join)
-         VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+        "INSERT INTO characters
+             (squad_id, region, name, surname, char_key, added_at, announce_join, page_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, lower(hex(randomblob(8)))) ON CONFLICT DO NOTHING",
     )
     .bind(squad_id)
     .bind(region.as_str())
@@ -1144,6 +1161,8 @@ pub async fn request_refresh(db: &SqlitePool, squad_id: &str, id: i64) -> anyhow
 #[derive(Debug)]
 pub struct Member {
     pub id: i64,
+    /// The id in its page's URL (see [`character_by_page`]).
+    pub page_id: String,
     pub name: String,
     pub surname: String,
     /// `(label, key)`.
@@ -1204,6 +1223,7 @@ impl<T: Clone> Cache<T> {
 #[derive(sqlx::FromRow)]
 struct MemberRow {
     id: i64,
+    page_id: Option<String>,
     name: String,
     surname: String,
     region: String,
@@ -1224,7 +1244,7 @@ pub async fn members(
     squad_id: &str,
 ) -> anyhow::Result<Vec<Member>> {
     let rows: Vec<MemberRow> = sqlx::query_as(
-        "SELECT c.id, c.name, c.surname, c.region, c.char_key, a.status, a.fetched_at
+        "SELECT c.id, c.page_id, c.name, c.surname, c.region, c.char_key, a.status, a.fetched_at
          FROM characters c LEFT JOIN armory a USING (region, char_key)
          WHERE c.squad_id = ? ORDER BY c.added_at, c.id",
     )
@@ -1266,6 +1286,7 @@ pub async fn members(
             armory,
             status: Status::parse(r.status.as_deref().unwrap_or_default()),
             id: r.id,
+            page_id: r.page_id.unwrap_or_default(),
             name: r.name,
             surname: r.surname,
             fetched_at: r.fetched_at,

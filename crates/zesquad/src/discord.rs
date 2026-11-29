@@ -50,8 +50,8 @@ impl Discord {
 
     /// A squad's character's page, for linking a card's title to.
     #[must_use]
-    pub fn character_link(&self, squad_id: &str, character_id: i64) -> Option<String> {
-        self.link(&character_path(squad_id, character_id))
+    pub fn character_link(&self, squad_id: &str, page_id: &str) -> Option<String> {
+        self.link(&character_path(squad_id, page_id))
     }
 
     fn link(&self, path: &str) -> Option<String> {

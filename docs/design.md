@@ -289,14 +289,18 @@ While any character is still pending, the roster polls itself every 3 seconds.
 Static files are served under `/static/<version>/` with a one-year cache in release builds, so a
 new version is never stuck behind old CSS.
 
-A character's page (`/s/{squad}/c/{id}`, `character.html`) belongs to the squad, so it's
-seen by whoever can see the squad and 404s for a character the squad doesn't have. It lays the
+A character's page (`/s/{squad}/c/{page_id}`, `character.html`) belongs to the squad, so it's
+seen by whoever can see the squad and 404s for a character the squad doesn't have. `page_id`
+is 16 random hex digits per squad and character (`characters.page_id`), so pages can't be
+counted or guessed, and the same character has a different one in every squad. The page shows
+only what happened since the squad added the character: snapshots and renders are kept per
+character, and anything from before was seen because some other squad had it. It lays the
 gear out like the in-game character sheet around the newest kept render (the avatar until
 there is one; `armory::doll`), shows professions as bars to 300 with the rank's cap shaded,
-and talents per tree. Its history (`zesquad_core::history`) is told from the snapshots: the
-first fetch, each level reached, uncommon or better gear never worn before, and profession
-ranks, plus when the squad added the character; the newest 60 are shown. Below it, every kept
-render ("Looks"), served from `armory_renders` at `/s/{squad}/c/{id}/looks/{render}.png` with
+and talents per tree. Its history (`zesquad_core::history`) is told from the snapshots: each
+level reached, uncommon or better gear never worn before, and profession ranks, after the
+squad adding the character at its level then; the newest 60 are shown. Below it, the renders
+kept since, and the newest ("Looks"), served from `armory_renders` at `/s/{squad}/c/{id}/looks/{render}.png` with
 a year's private cache, since a kept render never changes. Roster names and Discord card
 titles link to it.
 
