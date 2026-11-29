@@ -2,6 +2,12 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.11.29.4
+
+### Fixes
+
+- Wait for blizzard to redraw a render and update the cards ([e6b8f6e](https://github.com/tinnet/zesquad/commit/e6b8f6e3dc9a43e9249e9cf0c93b68f953571a74))
+
 ## 2026.11.29.3
 
 ### Features
