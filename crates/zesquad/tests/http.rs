@@ -54,6 +54,8 @@ struct Fake {
     discord_pictures: Arc<std::sync::Mutex<Vec<Option<Vec<u8>>>>>,
     /// Character renders answer 404.
     renders_down: Arc<AtomicBool>,
+    /// The character render is another picture (`fixtures/render-2.png`).
+    render_changed: Arc<AtomicBool>,
     /// Guild and roster requests.
     guild_lookups: Arc<AtomicUsize>,
     /// Item lookups, as `namespace/id`.
@@ -153,8 +155,13 @@ async fn fake_render(State(fake): State<Fake>, Path(file): Path<String>) -> Resp
     if fake.renders_down.load(Ordering::SeqCst) || file != "1-main-raw.png" {
         return StatusCode::NOT_FOUND.into_response();
     }
+    let file = if fake.render_changed.load(Ordering::SeqCst) {
+        "render-2.png"
+    } else {
+        "render.png"
+    };
     let render = std::fs::read(format!(
-        "{}/../zesquad-core/fixtures/render.png",
+        "{}/../zesquad-core/fixtures/{file}",
         env!("CARGO_MANIFEST_DIR")
     ))
     .unwrap();
@@ -1432,15 +1439,9 @@ async fn a_squad_posts_joins_and_level_ups_to_discord() {
     assert_eq!(card["author"]["name"], "Thursday raiders");
     assert_eq!(card["author"]["url"], format!("{PUBLIC_URL}/s/{id}"));
     assert_eq!(card["color"], 0x00ff_f468, "a rogue's yellow");
-    // Without the render, the avatar, with the fetch time so Discord doesn't show one it
-    // cached earlier.
-    let avatar = card["thumbnail"]["url"].as_str().unwrap();
-    assert!(
-        avatar
-            .starts_with("https://render.worldofwarcraft.com/forever-eu/character/1-avatar.jpg?v="),
-        "{card}"
-    );
-    assert_eq!(app.fake.discord_picture(2), None);
+    // The new render couldn't be had, so the last one kept is shown.
+    assert_eq!(card["thumbnail"]["url"], "attachment://render.png");
+    assert_eq!(app.fake.discord_picture(2), Some(cropped_render()));
     assert_eq!(
         card["fields"][0]["value"],
         "🟦 Gloves of the Quiet Lantern · Hands"
@@ -1523,6 +1524,51 @@ async fn every_version_of_a_characters_documents_is_kept() {
         .await;
     assert_eq!(r.status(), StatusCode::SEE_OTHER);
     assert_eq!(count().await, expected);
+}
+
+#[tokio::test]
+async fn every_new_look_is_kept() {
+    let app = app(true).await;
+    let squad = app.squad("Raiders").await;
+    app.add(&squad, "Aldric-Thornwood", "").await;
+    let page = app.wait_for(&squad, "Level 26").await;
+    let member = member_id(&page, 0);
+    let db = app.db().await;
+    let kept = || async {
+        let rows: Vec<(Option<i64>, Vec<u8>)> =
+            sqlx::query_as("SELECT level, png FROM armory_renders WHERE char_key = ? ORDER BY id")
+                .bind(KNOWN)
+                .fetch_all(&db)
+                .await
+                .unwrap();
+        rows
+    };
+    // The first fetch keeps the render, cropped.
+    assert_eq!(kept().await, [(Some(26), cropped_render())]);
+
+    // Without new gear the render isn't fetched again, even if it changed.
+    app.fake.render_changed.store(true, Ordering::SeqCst);
+    app.refresh_quietly(&squad, &member).await;
+    assert_eq!(kept().await.len(), 1);
+
+    // New gear fetches it, and a new look is kept.
+    app.fake.level.store(27, Ordering::SeqCst);
+    app.fake.gear.lock().unwrap().push(equipped(
+        9001,
+        "Gloves of the Quiet Lantern",
+        "Hands",
+        "rare",
+    ));
+    app.refresh_quietly(&squad, &member).await;
+    let looks = kept().await;
+    assert_eq!(looks.len(), 2);
+    assert_eq!(looks[1].0, Some(27));
+    assert_ne!(looks[1].1, looks[0].1);
+
+    // Other gear with the same look keeps nothing more.
+    app.fake.gear.lock().unwrap().clear();
+    app.refresh_quietly(&squad, &member).await;
+    assert_eq!(kept().await.len(), 2);
 }
 
 #[tokio::test]
@@ -1622,6 +1668,12 @@ async fn profession_ranks_are_posted() {
     let page = app.wait_for(&squad, "Level 26").await;
     let member = member_id(&page, 0);
     app.discord_messages(2).await;
+    // No render was ever had for this one.
+    sqlx::query("DELETE FROM armory_renders")
+        .execute(&app.db().await)
+        .await
+        .unwrap();
+    app.fake.renders_down.store(true, Ordering::SeqCst);
     let set = |name: &str, skill, max| {
         app.fake
             .professions
@@ -1643,7 +1695,16 @@ async fn profession_ranks_are_posted() {
         app.discord_messages(3).await[2],
         "Aldric Thornwood is now an Artisan in Skinning"
     );
-    assert_eq!(app.fake.discord_picture(2), Some(cropped_render()));
+    // Without a render, the avatar, with the fetch time so Discord doesn't show one it
+    // cached earlier.
+    let card = app.fake.discord_embed(2);
+    let avatar = card["thumbnail"]["url"].as_str().unwrap();
+    assert!(
+        avatar
+            .starts_with("https://render.worldofwarcraft.com/forever-eu/character/1-avatar.jpg?v="),
+        "{card}"
+    );
+    assert_eq!(app.fake.discord_picture(2), None);
 
     // Together with a level-up it goes on the level card, secondaries too.
     set("Cooking", 75, 150);

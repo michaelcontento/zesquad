@@ -79,12 +79,33 @@ impl Syncer {
                 _ => None,
             };
             db::store(&self.db, region.as_str(), key, fetched).await?;
-            if let Some(after) = after
-                && let Some(news) = discord::news(&before, &after, &worn)
-            {
-                self.announce(*region, key, &news, &after).await?;
+            if let Some(after) = after {
+                self.keep_render(*region, key, &before, &after).await?;
+                if let Some(news) = discord::news(&before, &after, &worn) {
+                    self.announce(*region, key, &news, &after).await?;
+                }
             }
             tokio::time::sleep(PAUSE).await;
+        }
+        Ok(())
+    }
+
+    /// Fetches and keeps the character's render when its gear changed or none is kept yet.
+    /// Blizzard redraws it at logout, which is also when new gear shows on the Armory. A
+    /// render that can't be had is skipped; the next gear change tries again.
+    async fn keep_render(
+        &self,
+        region: Region,
+        key: &str,
+        before: &Profile,
+        after: &Profile,
+    ) -> anyhow::Result<()> {
+        let has_one = !db::renders(&self.db, region, key).await?.is_empty();
+        if has_one && before.gear == after.gear {
+            return Ok(());
+        }
+        if let Some(png) = self.discord.render(after.render_url.as_deref()).await {
+            db::store_render(&self.db, region, key, after.level, &png).await?;
         }
         Ok(())
     }
@@ -106,7 +127,7 @@ impl Syncer {
             let link = self.discord.squad_link(&squad.squad_id);
             let profile = db::armory_profile(&self.db, join.region, &join.char_key).await?;
             let message = if profile.level.is_some() {
-                let render = self.discord.render(profile.render_url.as_deref()).await;
+                let render = db::render_png(&self.db, join.region, &join.char_key, None).await?;
                 discord::joined_card(&discord::Post {
                     character: &squad.character,
                     squad_name: &squad.squad_name,
@@ -168,7 +189,7 @@ impl Syncer {
             return Ok(());
         }
         let version = db::now();
-        let render = self.discord.render(profile.render_url.as_deref()).await;
+        let render = db::render_png(&self.db, region, key, None).await?;
         for squad in squads {
             let link = self.discord.squad_link(&squad.squad_id);
             let message = discord::message(

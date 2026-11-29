@@ -23,6 +23,7 @@ erDiagram
     characters }o--|| armory : "region + char_key"
     armory ||--o{ armory_documents : stores
     armory ||--o{ armory_snapshots : "keeps every version"
+    armory ||--o{ armory_renders : "keeps every look"
     squads ||--o{ squad_members : has
     users ||--o{ squad_members : "is in"
     users ||--o{ sessions : has
@@ -47,7 +48,8 @@ erDiagram
 - `armory_documents` keeps each endpoint's raw JSON from the last good fetch; the pages parse it
   the first time a character is shown after a fetch and keep the result in memory. Showing a new
   field needs no refetch, and a failed fetch keeps the old data.
-- `armory_snapshots` keeps every version of those documents (see Armory snapshots).
+- `armory_snapshots` keeps every version of those documents, and `armory_renders` every look
+  (see Armory snapshots).
 
 ## Armory sync
 
@@ -71,8 +73,16 @@ and stay when a character leaves every squad. The migration seeded them with the
 stored at the time. Nothing reads them yet except the Discord gear posts, which ask for every
 item id a character was seen wearing (`db::worn_items`).
 
-**TODO:** nothing is ever deleted. Once the table gets big, expire old snapshots (keep, say, the
-last one per level and per week) or move them to object storage like the auction archive.
+Renders are kept the same way, in `armory_renders`: the full-body render cropped to the
+character (see the Discord section), a PNG of about 100 KB, with the level at the time.
+Blizzard serves a character's render at one URL and redraws it at logout, so one not kept is
+gone for good. The sync fetches it when the gear changed or none is kept yet, and keeps it when
+it differs from the last one. A render that can't be had is skipped until the next gear change.
+Discord cards show the newest kept render.
+
+**TODO:** nothing is ever deleted. Once the tables get big, expire old snapshots (keep, say, the
+last one per level and per week) or move them and the renders to object storage like the auction
+archive.
 
 ## Guilds
 
@@ -336,13 +346,14 @@ way aren't news, and neither is learning a new profession. With a level-up they'
 "Professions" field on the level card, beside gear at the cap; on their own they get a card
 ("Name is now an Expert in Tailoring", "Name mastered Skinning").
 
-The corner picture is the character's full-body render, cropped. Blizzard's render is a
+The corner picture is the character's full-body render, cropped: the newest one kept (see
+Armory snapshots). Blizzard's render is a
 1600×1200 PNG with the character small in the middle, so in Discord's 80px corner it would be
 about 30px tall. zesquad downloads it (only from Blizzard's render host, at most 4 MB),
 cuts off the transparent space around the character (`zesquad_core::render`, about 40 ms) and
 uploads the result with the message (multipart, `attachment://render.png`), so Discord keeps its
 own copy. zesquad's own address is behind a login, so Discord couldn't fetch the picture from
-there. When the render can't be had, the corner shows the avatar instead, its URL with
+there. When no render was ever had, the corner shows the avatar instead, its URL with
 `?v=<fetch time>`: Blizzard keeps a character's pictures at one URL, and Discord would show the
 copy it cached earlier. Cards have no big picture: with one they took up most of the screen.
 

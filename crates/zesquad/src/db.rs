@@ -271,6 +271,91 @@ pub async fn worn_items(
         .collect())
 }
 
+/// Keeps a character's render (cropped) unless it's the same as the last one kept.
+///
+/// # Errors
+///
+/// On database errors.
+pub async fn store_render(
+    db: &SqlitePool,
+    region: Region,
+    key: &str,
+    level: Option<u64>,
+    png: &[u8],
+) -> anyhow::Result<()> {
+    sqlx::query(
+        "INSERT INTO armory_renders (region, char_key, fetched_at, level, png)
+         SELECT ?1, ?2, ?3, ?4, ?5
+         WHERE ?5 IS NOT (
+             SELECT png FROM armory_renders WHERE region = ?1 AND char_key = ?2
+             ORDER BY id DESC LIMIT 1
+         )",
+    )
+    .bind(region.as_str())
+    .bind(key)
+    .bind(now())
+    .bind(level.and_then(|l| i64::try_from(l).ok()))
+    .bind(png)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// A kept render, without its picture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Render {
+    pub id: i64,
+    pub fetched_at: i64,
+    pub level: Option<i64>,
+}
+
+/// The renders kept of a character, newest first.
+///
+/// # Errors
+///
+/// On database errors.
+pub async fn renders(db: &SqlitePool, region: Region, key: &str) -> anyhow::Result<Vec<Render>> {
+    let rows: Vec<(i64, i64, Option<i64>)> = sqlx::query_as(
+        "SELECT id, fetched_at, level FROM armory_renders
+         WHERE region = ? AND char_key = ? ORDER BY id DESC",
+    )
+    .bind(region.as_str())
+    .bind(key)
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, fetched_at, level)| Render {
+            id,
+            fetched_at,
+            level,
+        })
+        .collect())
+}
+
+/// A kept render's PNG: the one with `id`, or the newest with none.
+///
+/// # Errors
+///
+/// On database errors.
+pub async fn render_png(
+    db: &SqlitePool,
+    region: Region,
+    key: &str,
+    id: Option<i64>,
+) -> anyhow::Result<Option<Vec<u8>>> {
+    Ok(sqlx::query_scalar(
+        "SELECT png FROM armory_renders
+         WHERE region = ?1 AND char_key = ?2 AND (?3 IS NULL OR id = ?3)
+         ORDER BY id DESC LIMIT 1",
+    )
+    .bind(region.as_str())
+    .bind(key)
+    .bind(id)
+    .fetch_optional(db)
+    .await?)
+}
+
 /// Starts a squad. With an `owner` (accounts on), it's theirs, unlisted, with an invite link;
 /// without, it's `open` as squads were before accounts.
 ///
