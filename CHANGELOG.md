@@ -2,6 +2,13 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.11.29.3
+
+### Features
+
+- **web**: Give every auction item a page with price candles ([eed2b6e](https://github.com/tinnet/zesquad/commit/eed2b6e71ced29908f815d672947d1270a4470ec))
+- **web**: Show units on sale and older days' wicks on an item's chart ([b57f60c](https://github.com/tinnet/zesquad/commit/b57f60c9ec38637e72bd16091f6690ad400ca30e))
+
 ## 2026.11.29.2
 
 ### Fixes
