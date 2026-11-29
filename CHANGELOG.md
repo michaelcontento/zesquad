@@ -2,6 +2,14 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.11.29.1
+
+### Features
+
+- Keep every look of a character's armory render ([63afc05](https://github.com/tinnet/zesquad/commit/63afc05c1a51fd84d67a590efb8ec74fbdd7e732))
+- Link gear to wowhead in discord cards and on the roster ([8de88e3](https://github.com/tinnet/zesquad/commit/8de88e3ae73359f9d192f182e555926f96384c37))
+- Give every character a page in its squad ([23f5be7](https://github.com/tinnet/zesquad/commit/23f5be7d039b73ed8acc8312aaa37874a7d96d08))
+
 ## 2026.11.29
 
 ### Features
