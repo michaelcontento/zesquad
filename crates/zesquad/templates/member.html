@@ -82,7 +82,7 @@
     {% if !m.profile.gear.is_empty() %}
     <h3>Gear</h3>
     <table class="gear">
-      {% for i in m.profile.gear %}<tr><th scope="row">{{ i.slot }}</th><td class="q-{{ i.quality }}">{{ i.name }}</td><td class="num">{% if let Some(l) = i.level %}{{ l }}{% endif %}</td></tr>{% endfor %}
+      {% for i in m.profile.gear %}<tr><th scope="row">{{ i.slot }}</th><td class="q-{{ i.quality }}">{% if let Some(url) = i.wowhead_url() %}<a href="{{ url }}" target="_blank" rel="external noopener" title="On Wowhead">{{ i.name }}</a>{% else %}{{ i.name }}{% endif %}</td><td class="num">{% if let Some(l) = i.level %}{{ l }}{% endif %}</td></tr>{% endfor %}
     </table>
     {% endif %}
   </details>

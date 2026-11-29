@@ -143,6 +143,18 @@ pub struct Item {
     pub level: Option<u64>,
 }
 
+/// Wowhead's database for WoW Forever. It uses the game's item ids: Classic items keep theirs,
+/// and items new in Forever are only there.
+pub const WOWHEAD_ITEM: &str = "https://www.wowhead.com/forever/item=";
+
+impl Item {
+    /// The item on Wowhead, when its id is known.
+    #[must_use]
+    pub fn wowhead_url(&self) -> Option<String> {
+        self.id.map(|id| format!("{WOWHEAD_ITEM}{id}"))
+    }
+}
+
 impl Profile {
     #[must_use]
     pub fn from_documents(docs: &Documents) -> Self {

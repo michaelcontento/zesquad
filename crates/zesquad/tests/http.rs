@@ -1219,7 +1219,7 @@ async fn added_characters_get_their_armory_details() {
         "Rogue",
         "<span class=\"ruleset\" title=\"Ruleset\">Normal</span>",
         "&lt;Order of the Lantern&gt;</a> · item level 14 · Combat 17 / Assassination 5",
-        "Red Defias Mask",
+        "href=\"https://www.wowhead.com/forever/item=7997\" target=\"_blank\" rel=\"external noopener\" title=\"On Wowhead\">Red Defias Mask</a>",
         "Skinning 158/225",
         "https://render.worldofwarcraft.com/forever-eu/character/1-avatar.jpg",
         "class-rogue",
@@ -1444,7 +1444,7 @@ async fn a_squad_posts_joins_and_level_ups_to_discord() {
     assert_eq!(app.fake.discord_picture(2), Some(cropped_render()));
     assert_eq!(
         card["fields"][0]["value"],
-        "🟦 Gloves of the Quiet Lantern · Hands"
+        "🟦 [Gloves of the Quiet Lantern](<https://www.wowhead.com/forever/item=9001>) · Hands"
     );
     assert_eq!(card["fields"][1]["value"], "+1 Combat");
     assert!(
@@ -1632,7 +1632,7 @@ async fn at_max_level_only_new_good_gear_is_posted() {
     let card = app.fake.discord_embed(3);
     assert_eq!(
         card["fields"][0]["value"],
-        "🟪 Helm of the Lantern Watch · Head"
+        "🟪 [Helm of the Lantern Watch](<https://www.wowhead.com/forever/item=9100>) · Head"
     );
     assert_eq!(card["thumbnail"]["url"], "attachment://render.png");
     assert_eq!(app.fake.discord_picture(3), Some(cropped_render()));

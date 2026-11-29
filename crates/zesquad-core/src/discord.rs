@@ -610,7 +610,8 @@ fn profession_lines(profession: &str) -> Option<&'static [&'static str]> {
     })
 }
 
-/// `🟪 Nightblade Cowl · Head`, the square in the item's quality colour.
+/// `🟪 Nightblade Cowl · Head`, the square in the item's quality colour and the name linked
+/// to Wowhead when the item's id is known. The `<>` keep Discord from previewing the page.
 fn gear_line(item: &Item) -> String {
     let square = match item.quality.as_str() {
         "common" => "⬜",
@@ -620,7 +621,12 @@ fn gear_line(item: &Item) -> String {
         "legendary" | "artifact" | "heirloom" => "🟧",
         _ => "⬛",
     };
-    format!("{square} {} · {}", escape(&item.name), escape(&item.slot))
+    let name = escape(&item.name);
+    let name = match item.wowhead_url() {
+        Some(url) => format!("[{name}](<{url}>)"),
+        None => name,
+    };
+    format!("{square} {name} · {}", escape(&item.slot))
 }
 
 /// A picture's URL with `v=<version>` added, or nothing when it isn't `https`: Discord refuses
@@ -1222,7 +1228,10 @@ mod tests {
             json!([
                 {
                     "name": "New gear",
-                    "value": "🟦 Item\\_1 · Hands\n🟦 Item\\_2 · Hands\n🟦 Item\\_3 · Hands\nand 2 more",
+                    "value": "🟦 [Item\\_1](<https://www.wowhead.com/forever/item=1>) · Hands\n\
+                              🟦 [Item\\_2](<https://www.wowhead.com/forever/item=2>) · Hands\n\
+                              🟦 [Item\\_3](<https://www.wowhead.com/forever/item=3>) · Hands\n\
+                              and 2 more",
                     "inline": true,
                 },
                 { "name": "Talents", "value": "+1 Combat", "inline": true },
@@ -1275,7 +1284,16 @@ mod tests {
         let embed = &message(&news, &post).json()["embeds"][0];
         assert_eq!(embed["title"], "Aldric Thornwood has new gear");
         assert_eq!(embed["thumbnail"]["url"], "attachment://render.png");
-        assert_eq!(embed["fields"][0]["value"], "🟪 Raid Gloves · Hands");
+        assert_eq!(
+            embed["fields"][0]["value"],
+            "🟪 [Raid Gloves](<https://www.wowhead.com/forever/item=4>) · Hands"
+        );
+        // Without an id, just the name.
+        let unknown = Item {
+            id: None,
+            ..item(4, "Raid Gloves", "Hands", "epic")
+        };
+        assert_eq!(gear_line(&unknown), "🟪 Raid Gloves · Hands");
         assert!(GEARED.contains(&embed["footer"]["text"].as_str().unwrap()));
     }
 

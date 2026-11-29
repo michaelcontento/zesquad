@@ -333,7 +333,8 @@ lookups are off.
 
 A level-up is an embed: the squad on top, "Name reached level N", the class colour down the
 side, the character in the corner, and side by side the gear (uncommon or better) the
-character never wore before and the talent points spent since the last fetch. "Never wore
+character never wore before, each linked to Wowhead's Forever database by item id (`<>`
+around the link stop Discord previewing it), and the talent points spent since the last fetch. "Never wore
 before" means its item id isn't in any equipment snapshot (see Armory snapshots), so swapping
 back into an old set isn't news. At the cap there's no level to announce, so only rare or
 better gear never worn before gets a post ("Name has new gear"); a healing set put on for the

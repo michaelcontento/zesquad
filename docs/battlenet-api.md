@@ -196,6 +196,11 @@ with made-up values and the `_links` / `href` fields left out:
   Journeyman, 225 Expert, 300 Artisan. Live responses had exactly these four values, for
   primaries and secondaries (checked 2026-11-29).
 
+Item ids are the game's, and Wowhead has a WoW Forever database that uses them:
+`https://www.wowhead.com/forever/item=<id>`. Classic items keep their Classic ids there (3310,
+Barbaric Cloth Vest, is the same on `/classic/` and `/forever/`); items new in Forever, with ids
+like 253885, are only under `/forever/` and 404 on `/classic/` and retail (checked 2026-11-29).
+
 Character renders: `character-media` lists `avatar`, `inset`, `main` image URLs, generated on
 logout. The URL is built from the character id, so it stays the same when the render changes.
 The render host ignores query parameters it doesn't know: `/shadow/avatar/1-0.jpg?v=1764300000`

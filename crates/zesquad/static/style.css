@@ -225,6 +225,8 @@ details h3 { font-size: .95rem; margin: .75rem 0 .25rem; }
 .gear { border-collapse: collapse; font-size: .9rem; }
 .gear th { text-align: left; font-weight: 500; color: var(--muted); padding-right: 1rem; }
 .gear td.num { color: var(--muted); padding-left: 1rem; text-align: right; }
+.gear td a { color: inherit; text-decoration: none; }
+.gear td a:hover { text-decoration: underline; }
 
 /* Auction house page: plain tables that scroll sideways on a phone instead of the page. */
 .table-wrap { overflow-x: auto; margin: .5rem 0 1.5rem; }
