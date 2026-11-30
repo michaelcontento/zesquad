@@ -253,6 +253,10 @@ overview's filters.
   the median of the 24 hours around it. A band chart shows each hour's spread across the days,
   with units sold an hour (the item's and the whole house's) under it, and a heatmap has a row
   a day. The reasoning is in [`time-of-day.md`](time-of-day.md).
+- Listing it (`zesquad_core::pricing`, see [`selling.md`](selling.md)): three prices to list
+  at, fast, typical and patient, from the house's latest auctions (the packed listings kept to
+  estimate sales, unpacked for the page) and the item's sales over the two weeks kept, with
+  the cheapest of what's on sale as a ladder.
 - Under it, the item now in every followed house, each linking to its chart.
 
 ### Sales

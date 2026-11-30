@@ -1,0 +1,316 @@
+//! What to list an item at: three prices, fast, typical and patient, each with how long it
+//! would take buyers to reach it. Built from what's on sale now (the latest dump's auctions,
+//! as a ladder of prices) and how fast the item sells (the estimated sales of the last two
+//! weeks, see [`crate::sales`]).
+//!
+//! Buyers take the cheapest first, so a listing at a price sells once the units under it are
+//! bought. With `n` units cheaper and buyers taking `r` an hour, that's about `n / r` hours,
+//! if nobody lists under it meanwhile; people do, so these are the best case. See
+//! `docs/selling.md` for the reasoning.
+
+use crate::auctions::money;
+
+/// The units on sale at one price, and how many are cheaper.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Step {
+    pub price: u64,
+    pub units: u64,
+    /// Units listed under this price.
+    pub below: u64,
+}
+
+/// The item's auctions now, `(copper per unit, units)`, as steps from the cheapest up.
+#[must_use]
+pub fn ladder(offers: impl IntoIterator<Item = (u64, u64)>) -> Vec<Step> {
+    let mut offers: Vec<(u64, u64)> = offers.into_iter().filter(|o| o.1 > 0).collect();
+    offers.sort_unstable();
+    let mut steps: Vec<Step> = Vec::new();
+    let mut below = 0;
+    for (price, units) in offers {
+        match steps.last_mut() {
+            Some(last) if last.price == price => last.units += units,
+            _ => steps.push(Step {
+                price,
+                units,
+                below,
+            }),
+        }
+        below += units;
+    }
+    steps
+}
+
+/// How soon a listing should sell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pace {
+    Fast,
+    Typical,
+    Patient,
+}
+
+impl Pace {
+    pub const ALL: [Self; 3] = [Self::Fast, Self::Typical, Self::Patient];
+
+    /// The hours of buying a listing at this pace may wait behind.
+    #[must_use]
+    pub fn hours(self) -> f64 {
+        match self {
+            Self::Fast => 1.0,
+            Self::Typical => 8.0,
+            Self::Patient => 24.0,
+        }
+    }
+
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Fast => "Fast",
+            Self::Typical => "Typical",
+            Self::Patient => "Patient",
+        }
+    }
+}
+
+/// What's known about the item besides what's on sale now.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Market {
+    /// Units bought an hour over the last two weeks; `None` when too little was compared.
+    pub per_hour: Option<f64>,
+    /// The dearest anyone paid in most hours with sales: higher listings are left out as
+    /// outliers. `None` when nothing sold.
+    pub reach: Option<u64>,
+    /// What a vendor pays.
+    pub vendor: Option<u64>,
+}
+
+/// A price to list at.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Suggestion {
+    pub pace: Pace,
+    pub price: u64,
+    /// Units on sale cheaper than it.
+    pub ahead: u64,
+    /// About how long until buyers reach it; `None` when the item's sales aren't known.
+    pub hours: Option<f64>,
+    /// Why, in words.
+    pub why: String,
+    /// A vendor pays as much or more: sell it there.
+    pub vendor_better: bool,
+}
+
+/// The three prices, cheapest first; fewer when two would be the same, and none with nothing
+/// on sale. Each undercuts a listing by a copper: the dearest that buyers would reach within
+/// [`Pace::hours`] of buying, never above [`Market::reach`]. Without sales known, only the
+/// fast one: undercutting the cheapest.
+#[must_use]
+pub fn suggest(steps: &[Step], market: Market) -> Vec<Suggestion> {
+    let Some(first) = steps.first() else {
+        return Vec::new();
+    };
+    let rate = market.per_hour.filter(|r| *r > 0.0);
+    // Listings dearer than buyers ever reach are someone's wishful thinking: not a target.
+    let reachable: Vec<&Step> = steps
+        .iter()
+        .filter(|s| market.reach.is_none_or(|r| s.price <= r))
+        .collect();
+    let mut out: Vec<Suggestion> = Vec::new();
+    for pace in Pace::ALL {
+        let Some(rate) = rate else {
+            if pace == Pace::Fast {
+                out.push(suggestion(pace, first, None, market.vendor));
+            }
+            continue;
+        };
+        #[allow(clippy::cast_precision_loss)] // units, far below 2^52
+        let target = reachable
+            .iter()
+            .rev()
+            .find(|s| s.below as f64 <= rate * pace.hours())
+            .copied()
+            .unwrap_or(first);
+        if out
+            .last()
+            .is_some_and(|s| s.price == target.price.saturating_sub(1).max(1))
+        {
+            continue;
+        }
+        out.push(suggestion(pace, target, Some(rate), market.vendor));
+    }
+    out
+}
+
+/// Undercutting `step` by a copper.
+#[allow(clippy::cast_precision_loss)] // units, far below 2^52
+fn suggestion(pace: Pace, step: &Step, rate: Option<f64>, vendor: Option<u64>) -> Suggestion {
+    let price = step.price.saturating_sub(1).max(1);
+    let hours = rate.map(|r| step.below as f64 / r);
+    let why = match (step.below, hours) {
+        (0, _) => format!("Undercuts the cheapest listing, {}.", money(step.price)),
+        (n, Some(h)) => format!(
+            "Undercuts the {} at {}. {n} cheaper on sale, {}.",
+            units(step.units),
+            money(step.price),
+            wait(h),
+        ),
+        (n, None) => format!(
+            "Undercuts the {} at {}, with {n} cheaper on sale.",
+            units(step.units),
+            money(step.price)
+        ),
+    };
+    Suggestion {
+        pace,
+        price,
+        ahead: step.below,
+        hours,
+        why,
+        vendor_better: vendor.is_some_and(|v| v >= price),
+    }
+}
+
+fn units(n: u64) -> String {
+    if n == 1 {
+        "1 unit".to_owned()
+    } else {
+        format!("{n} units")
+    }
+}
+
+/// How long buyers take to get through what's ahead, for people.
+#[must_use]
+pub fn wait(hours: f64) -> String {
+    if hours < 0.25 {
+        "bought within minutes at the usual pace".to_owned()
+    } else if hours < 1.5 {
+        "about an hour of buying".to_owned()
+    } else if hours < 36.0 {
+        format!("about {hours:.0} hours of buying")
+    } else {
+        format!("about {:.0} days of buying", hours / 24.0)
+    }
+}
+
+/// `values`' `q` quantile, the nearest value at or below it; `None` when empty. Sorts them.
+#[must_use]
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)] // an index from a fraction of a length far below 2^52
+pub fn quantile(values: &mut [u64], q: f64) -> Option<u64> {
+    values.sort_unstable();
+    let last = values.len().checked_sub(1)?;
+    values.get((q * last as f64).floor() as usize).copied()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn steps() -> Vec<Step> {
+        // 10 at 1s, 30 at 1s 10c, 100 at 1s 20c, 5 at 9g (wishful).
+        ladder([
+            (100, 6),
+            (110, 30),
+            (100, 4),
+            (120, 100),
+            (90_000, 5),
+            (130, 0),
+        ])
+    }
+
+    #[test]
+    fn the_ladder_counts_whats_cheaper() {
+        assert_eq!(
+            steps(),
+            [
+                Step {
+                    price: 100,
+                    units: 10,
+                    below: 0
+                },
+                Step {
+                    price: 110,
+                    units: 30,
+                    below: 10
+                },
+                Step {
+                    price: 120,
+                    units: 100,
+                    below: 40
+                },
+                Step {
+                    price: 90_000,
+                    units: 5,
+                    below: 140
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn each_pace_undercuts_what_buyers_reach_in_its_time() {
+        // 12 an hour: an hour reaches the 1s 10c step (10 ahead), 8 hours the 1s 20c one (40
+        // ahead); a day would reach 9g, but nobody pays that.
+        let market = Market {
+            per_hour: Some(12.0),
+            reach: Some(125),
+            vendor: Some(20),
+        };
+        let s = suggest(&steps(), market);
+        let prices: Vec<(Pace, u64, u64)> = s.iter().map(|s| (s.pace, s.price, s.ahead)).collect();
+        assert_eq!(
+            prices,
+            [(Pace::Fast, 109, 10), (Pace::Typical, 119, 40)],
+            "patient would be the same as typical"
+        );
+        assert_eq!(
+            s[0].why,
+            "Undercuts the 30 units at 1s 10c. 10 cheaper on sale, about an hour of buying."
+        );
+        assert!(!s[0].vendor_better);
+        // Without a reach, the wishful listing is a target for the patient.
+        let s = suggest(
+            &steps(),
+            Market {
+                reach: None,
+                ..market
+            },
+        );
+        assert_eq!(s.last().unwrap().price, 89_999);
+    }
+
+    #[test]
+    fn slow_sellers_undercut_the_cheapest_and_unknown_ones_only_that() {
+        let slow = Market {
+            per_hour: Some(0.1),
+            reach: Some(200),
+            vendor: Some(150),
+        };
+        let s = suggest(&steps(), slow);
+        assert_eq!(s.len(), 1);
+        assert_eq!(s[0].price, 99);
+        assert_eq!(s[0].why, "Undercuts the cheapest listing, 1s.");
+        // A vendor pays 1s 50c: more than the auction house.
+        assert!(s[0].vendor_better);
+        let s = suggest(&steps(), Market::default());
+        assert_eq!(s.len(), 1);
+        assert_eq!(s[0].hours, None);
+        assert_eq!(suggest(&[], slow), []);
+    }
+
+    #[test]
+    fn waits_read_like_people_say_them() {
+        assert_eq!(wait(0.1), "bought within minutes at the usual pace");
+        assert_eq!(wait(1.2), "about an hour of buying");
+        assert_eq!(wait(7.6), "about 8 hours of buying");
+        assert_eq!(wait(50.0), "about 2 days of buying");
+    }
+
+    #[test]
+    fn quantiles_take_the_value_at_or_below() {
+        assert_eq!(quantile(&mut [5, 1, 3, 2, 4], 0.9), Some(4));
+        assert_eq!(quantile(&mut [5, 1, 3, 2, 4], 0.5), Some(3));
+        assert_eq!(quantile(&mut [], 0.5), None);
+    }
+}

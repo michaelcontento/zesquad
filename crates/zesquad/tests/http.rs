@@ -4282,6 +4282,24 @@ async fn unchanged_auction_dumps_are_not_downloaded_again() {
     );
 }
 
+/// `html`'s text, each tag a space.
+fn text_of(html: &str) -> String {
+    let mut out = String::new();
+    let mut tag = false;
+    for c in html.chars() {
+        match c {
+            '<' => tag = true,
+            '>' => {
+                tag = false;
+                out.push(' ');
+            }
+            c if !tag => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
 #[tokio::test]
 async fn sales_are_estimated_from_auctions_gone_by_the_next_dump() {
     use zesquad::auctions::AuctionSync;
@@ -4368,6 +4386,26 @@ async fn sales_are_estimated_from_auctions_gone_by_the_next_dump() {
         "Made-up Item 11208 4 64s Made-up Item 2589 32 3s 20c"
     );
 
+    // What to list 2589 at: 12 at 10c, 5 at 11c (new), 5 at 12c and 1 at 50c are up; buyers
+    // took 8 in six hours and went no dearer than 10c, so only undercutting that is offered.
+    let (_, page) = app.get("/auctions/items/2589?region=eu&house=110").await;
+    let panel = &page[page.find(r#"<section class="panel selling">"#).unwrap()..];
+    let panel = squash(&text_of(&panel[..panel.find("</section>").unwrap()]));
+    assert!(
+        panel.contains("Fast 9 c Undercuts the cheapest listing, 10c."),
+        "{panel}"
+    );
+    assert!(!panel.contains("Typical"), "{panel}");
+    assert!(panel.contains("about 32 a day here"), "{panel}");
+    assert!(
+        panel.contains(
+            "10 c 12 0 first in line ← Fast 11 c 5 12 about 9 hours of buying 12 c 5 17 about 13 hours of buying 50 c 1 22 about 16 hours of buying"
+        ),
+        "{panel}"
+    );
+    // Not on sale: nothing to undercut.
+    let (_, page) = app.get("/auctions/items/11208?region=eu&house=113").await;
+    assert!(page.contains("Not on sale in this house now"));
 }
 
 #[tokio::test]

@@ -334,6 +334,19 @@ a.guild:hover { color: var(--text); }
 .stat-tile dd.up { color: var(--up); }
 .stat-tile dd.down { color: var(--danger); }
 .panel.candles { padding: 1rem; }
+/* What to list it at: three prices, then what's on sale as a ladder. */
+.panel.selling { padding: 1rem; margin-bottom: 1rem; }
+.picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: .5rem; }
+.pick { border: 1px solid var(--line); border-radius: .6rem; padding: .6rem .8rem; }
+.pick p { margin: 0; }
+.pick .pace { color: var(--muted); font-size: .72rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.pick .price { font-size: 1.3rem; font-weight: 600; font-variant-numeric: tabular-nums; margin: .1rem 0 .3rem; }
+.pick .why { font-size: .85rem; color: var(--muted); }
+.pick .why strong { color: var(--danger); font-weight: 600; }
+.ladder caption { text-align: left; color: var(--muted); font-size: .85rem; padding: .5rem 0 .25rem; }
+.ladder tr.picked td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.ladder tr.picked td:last-child { color: var(--accent); font-weight: 600; }
+.ladder tr.more td { color: var(--muted); font-size: .85rem; }
 .candle-chart { display: block; width: 100%; height: auto; overflow: visible; }
 .candle-chart text { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .candle-chart .grid line { stroke: var(--line); stroke-width: 1; }

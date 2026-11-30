@@ -2500,6 +2500,8 @@ struct ItemPage {
     chart: Option<ItemChart>,
     /// What the chart covers, for people.
     span: String,
+    /// What to list it at, from what's on sale now and how it sells.
+    selling: Option<Selling>,
     /// Its hours of the day over the snapshots kept.
     hours: Option<HoursChart>,
     /// The clock those hours are read on, in full.
@@ -2544,6 +2546,40 @@ struct ItemChart {
     /// Each candle's tooltip, in the bars' order.
     tips: Vec<String>,
 }
+
+/// What to list an item at ([`zesquad_core::pricing`]): the three prices, and the cheapest of
+/// what's on sale now as a ladder.
+struct Selling {
+    picks: Vec<Pick>,
+    rows: Vec<LadderRow>,
+    /// Units on sale dearer than the rows shown.
+    more: u64,
+    /// Units bought a day, as estimated; `None` when too little was compared.
+    per_day: Option<String>,
+    /// How old the listings are: `25 minutes ago`.
+    taken: String,
+}
+
+struct Pick {
+    label: &'static str,
+    money: Money,
+    why: String,
+    vendor_better: bool,
+}
+
+struct LadderRow {
+    money: Money,
+    units: u64,
+    below: u64,
+    /// How long buyers take to get through the units under it; empty when unknown.
+    wait: String,
+    /// The picks that undercut this step.
+    picks: String,
+}
+
+/// Rows of the ladder shown at least, and at most.
+const LADDER_MIN: usize = 8;
+const LADDER_MAX: usize = 14;
 
 /// An item's hours of the day laid out: the band chart and the heatmap, with their
 /// tooltips.
@@ -2710,18 +2746,15 @@ async fn item_page(
         now - PRICE_DAYS * auctions::DAY,
     )
     .await?;
-    // Half a day before too, if still kept, so the first hours can be measured.
-    let kept = now - HOURS_DAYS * auctions::DAY;
-    let (points, compared) = db::item_hours(
+    let (hours, selling) = item_hours_and_selling(
         &state.db,
-        house.region,
-        house.id,
+        house,
         id,
-        kept - time_of_day::HALF_WINDOW,
+        found.as_ref().and_then(db::FoundItem::vendor),
+        &clock.zone,
+        now,
     )
     .await?;
-    let hours = time_of_day::profile(&points, &compared, &clock.zone, kept)
-        .and_then(|p| hours_chart(&p, &clock.zone, now));
 
     Ok(ItemPage {
         nav,
@@ -2746,6 +2779,7 @@ async fn item_page(
             Resolution::Day => "the last 90 days, a candle a day".to_owned(),
             Resolution::Week => "the last two years, a candle a week".to_owned(),
         },
+        selling,
         hours,
         zone: clock.zone.name(),
         zone_guessed: clock.picked.is_none() && clock.browser.is_none(),
@@ -2767,6 +2801,33 @@ async fn item_page(
             })
             .collect(),
     })
+}
+
+/// An item's hours of the day on `zone`'s clock and what to list it at, both from the
+/// snapshots kept in `house`.
+async fn item_hours_and_selling(
+    db: &SqlitePool,
+    house: auctions::House,
+    id: u32,
+    vendor: Option<u64>,
+    zone: &Zone,
+    now: i64,
+) -> Result<(Option<HoursChart>, Option<Selling>)> {
+    // Half a day before too, if still kept, so the first hours can be measured.
+    let kept = now - HOURS_DAYS * auctions::DAY;
+    let (points, compared) = db::item_hours(
+        db,
+        house.region,
+        house.id,
+        id,
+        kept - time_of_day::HALF_WINDOW,
+    )
+    .await?;
+    let hours = time_of_day::profile(&points, &compared, zone, kept)
+        .and_then(|p| hours_chart(&p, zone, now));
+    let reach = db::item_reach(db, house.region, house.id, id, kept).await?;
+    let listed = db::last_listings(db, house.region, house.id).await?;
+    Ok((hours, selling(id, listed, &compared, reach, vendor, now)))
 }
 
 fn item_filters(
@@ -2967,6 +3028,92 @@ fn item_chart(candles: &[candles::Candle], res: candles::Resolution) -> Option<I
         height: CHART_SIZE.bottom() + CHART_LABELS_H,
         label_x: CHART_SIZE.plot_w + 6.0,
         tips,
+    })
+}
+
+/// The selling panel for `item`: its auctions in the house's latest dump (`listed`, as kept to
+/// estimate sales), how many it sold over the `compared` snapshots, how far buying reached
+/// (`reach`, per comparison) and what a vendor pays. `None` when the dump can't be read or the
+/// item isn't on sale.
+fn selling(
+    item: u32,
+    listed: Option<(i64, Vec<u8>)>,
+    compared: &[time_of_day::Compared],
+    mut reach: Vec<u64>,
+    vendor: Option<u64>,
+    now: i64,
+) -> Option<Selling> {
+    use zesquad_core::pricing;
+    let (taken, packed) = listed?;
+    let listings = zstd::stream::decode_all(packed.as_slice())
+        .ok()
+        .and_then(|bytes| sales::decode(&bytes).ok())?;
+    let steps = pricing::ladder(
+        listings
+            .iter()
+            .filter(|l| l.item == item)
+            .filter_map(|l| Some((l.unit_price?, l.quantity))),
+    );
+    if steps.is_empty() {
+        return None;
+    }
+    let seconds: i64 = compared.iter().map(|c| c.seconds).sum();
+    let sold: u64 = compared.iter().map(|c| c.sold).sum();
+    #[allow(clippy::cast_precision_loss)] // units and seconds, far below 2^52
+    let per_hour =
+        (seconds >= market::MIN_COMPARED).then(|| sold as f64 * 3_600.0 / seconds as f64);
+    let market = pricing::Market {
+        per_hour,
+        // Most hours' dearest sale: one buyer's odd purchase doesn't make a price.
+        reach: pricing::quantile(&mut reach, 0.9),
+        vendor,
+    };
+    let picks = pricing::suggest(&steps, market);
+    // Down to the dearest pick's step, and a few more for context.
+    let last_pick = picks
+        .iter()
+        .filter_map(|p| steps.iter().position(|s| s.price == p.price + 1))
+        .max()
+        .unwrap_or(0);
+    let shown = (last_pick + 3)
+        .clamp(LADDER_MIN, LADDER_MAX)
+        .min(steps.len());
+    #[allow(clippy::cast_precision_loss)] // units, far below 2^52
+    let rows = steps[..shown]
+        .iter()
+        .map(|s| LadderRow {
+            money: Money::from_copper(s.price),
+            units: s.units,
+            below: s.below,
+            wait: per_hour.map_or_else(String::new, |r| {
+                if s.below == 0 {
+                    "first in line".to_owned()
+                } else {
+                    pricing::wait(s.below as f64 / r)
+                }
+            }),
+            picks: picks
+                .iter()
+                .filter(|p| p.price + 1 == s.price || (s.price == 1 && p.price == 1))
+                .map(|p| p.pace.label())
+                .collect::<Vec<_>>()
+                .join(", "),
+        })
+        .collect();
+    Some(Selling {
+        picks: picks
+            .into_iter()
+            .map(|p| Pick {
+                label: p.pace.label(),
+                money: Money::from_copper(p.price),
+                why: p.why,
+                vendor_better: p.vendor_better,
+            })
+            .collect(),
+        more: steps[shown..].iter().map(|s| s.units).sum(),
+        rows,
+        per_day: per_hour.map(|r| sales::rate(r * 24.0)),
+        taken: ago(now - taken),
     })
 }
 

@@ -40,6 +40,38 @@
   {%- endfor %}
 </dl>
 
+<section class="panel selling">
+  <h2>Listing it</h2>
+  {%- if let Some(sl) = selling %}
+  <div class="picks">
+    {%- for p in sl.picks %}
+    <div class="pick">
+      <p class="pace">{{ p.label }}</p>
+      <p class="price">{% call coins(p.money) %}{% endcall %}</p>
+      <p class="why">{{ p.why }}{% if p.vendor_better %} <strong>A vendor pays as much: sell it there.</strong>{% endif %}</p>
+    </div>
+    {%- endfor %}
+  </div>
+  <p class="hint">Each price undercuts a listing by a copper. Buyers take the cheapest first, so a listing sells once the units under it are bought{% if let Some(d) = sl.per_day %}: about {{ d }} a day here over the last two weeks{% endif %}. That's the best case: others list under you meanwhile. Fast waits behind up to an hour of buying, typical up to eight hours, patient up to a day, never dearer than buyers have paid in most hours.</p>
+  <div class="table-wrap">
+  <table class="data ladder">
+    <caption>On sale now, cheapest first (listed {{ sl.taken }})</caption>
+    <thead><tr><th class="num">Price</th><th class="num">Units</th><th class="num">Cheaper</th><th>Buyers reach it</th><th></th></tr></thead>
+    <tbody>
+      {%- for r in sl.rows %}
+      <tr{% if !r.picks.is_empty() %} class="picked"{% endif %}><td class="num">{% call coins(r.money) %}{% endcall %}</td><td class="num">{{ r.units }}</td><td class="num">{{ r.below }}</td><td>{{ r.wait }}</td><td>{% if !r.picks.is_empty() %}← {{ r.picks }}{% endif %}</td></tr>
+      {%- endfor %}
+      {%- if sl.more > 0 %}
+      <tr class="more"><td colspan="5">and {{ sl.more }} more, dearer</td></tr>
+      {%- endif %}
+    </tbody>
+  </table>
+  </div>
+  {%- else %}
+  <p class="empty">Not on sale in this house now, so nothing to undercut.</p>
+  {%- endif %}
+</section>
+
 <section class="panel candles">
   <h2>Typical price, units on sale and units sold</h2>
   {%- if let Some(ch) = chart %}

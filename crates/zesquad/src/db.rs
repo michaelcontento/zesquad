@@ -2792,6 +2792,36 @@ pub async fn item_hours(
     ))
 }
 
+/// The dearest unit of `item` sold in each comparison since `since`, in a house: how far up
+/// its listings buying reached, an hour at a time.
+///
+/// # Errors
+///
+/// On database errors.
+pub async fn item_reach(
+    db: &SqlitePool,
+    region: Region,
+    house: u32,
+    item: u32,
+    since: i64,
+) -> anyhow::Result<Vec<u64>> {
+    // Looked up by key in each snapshot, like the item's history: a few hundred lookups.
+    let rows: Vec<(i64,)> = sqlx::query_as(
+        "SELECT x.high
+         FROM auction_snapshot_times t
+         JOIN auction_sales x
+           ON x.region = t.region AND x.house = t.house AND x.at = t.at AND x.item = ?1
+         WHERE t.region = ?2 AND t.house = ?3 AND t.at >= ?4 AND x.high > 0",
+    )
+    .bind(item)
+    .bind(region.as_str())
+    .bind(house)
+    .bind(since)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|(h,)| uint(h)).collect())
+}
+
 /// `item`'s prices in a house's latest snapshot, and when that was; `None` when it isn't on
 /// sale there now (or nothing was collected).
 ///
