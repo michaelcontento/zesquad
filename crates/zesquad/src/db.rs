@@ -34,6 +34,7 @@ const SLOW_ACQUIRE: Duration = Duration::from_millis(100);
 /// # Errors
 ///
 /// When the file can't be opened or a migration fails.
+#[tracing::instrument(skip_all)]
 pub async fn open(path: &Path, default_region: Region) -> anyhow::Result<SqlitePool> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
@@ -108,6 +109,7 @@ impl Squad {
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn set_webhook(
     db: &SqlitePool,
     squad_id: &str,
@@ -136,6 +138,7 @@ pub struct DiscordSquad {
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region))]
 pub async fn discord_squads_with(
     db: &SqlitePool,
     region: Region,
@@ -181,6 +184,7 @@ pub struct PendingJoin {
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn pending_joins(db: &SqlitePool) -> anyhow::Result<Vec<PendingJoin>> {
     type Row = (
         i64,
@@ -239,6 +243,7 @@ pub async fn pending_joins(db: &SqlitePool) -> anyhow::Result<Vec<PendingJoin>> 
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn join_announced(db: &SqlitePool, character_id: i64) -> anyhow::Result<()> {
     sqlx::query("UPDATE characters SET announce_join = 0 WHERE id = ?")
         .bind(character_id)
@@ -252,6 +257,7 @@ pub async fn join_announced(db: &SqlitePool, character_id: i64) -> anyhow::Resul
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region))]
 pub async fn armory_profile(
     db: &SqlitePool,
     region: Region,
@@ -266,6 +272,7 @@ pub async fn armory_profile(
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region))]
 pub async fn worn_items(
     db: &SqlitePool,
     region: Region,
@@ -302,6 +309,7 @@ pub struct CharacterRef {
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn character_by_page(
     db: &SqlitePool,
     squad_id: &str,
@@ -336,6 +344,7 @@ pub struct CharacterSnapshots {
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region))]
 pub async fn character_snapshots(
     db: &SqlitePool,
     region: Region,
@@ -397,6 +406,7 @@ pub async fn character_snapshots(
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region))]
 pub async fn store_render(
     db: &SqlitePool,
     region: Region,
@@ -433,6 +443,7 @@ pub struct RenderWait {
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region))]
 pub async fn render_wait(
     db: &SqlitePool,
     region: Region,
@@ -457,6 +468,7 @@ pub async fn render_wait(
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region))]
 pub async fn wait_for_render(
     db: &SqlitePool,
     region: Region,
@@ -486,6 +498,7 @@ pub async fn wait_for_render(
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region))]
 pub async fn end_render_wait(
     db: &SqlitePool,
     region: Region,
@@ -531,6 +544,7 @@ pub struct StaleCard {
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region))]
 pub async fn remember_stale_card(
     db: &SqlitePool,
     region: Region,
@@ -566,6 +580,7 @@ pub struct Render {
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region))]
 pub async fn renders(db: &SqlitePool, region: Region, key: &str) -> anyhow::Result<Vec<Render>> {
     let rows: Vec<(i64, i64, Option<i64>)> = sqlx::query_as(
         "SELECT id, fetched_at, level FROM armory_renders
@@ -590,6 +605,7 @@ pub async fn renders(db: &SqlitePool, region: Region, key: &str) -> anyhow::Resu
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region))]
 pub async fn render_png(
     db: &SqlitePool,
     region: Region,
@@ -614,6 +630,7 @@ pub async fn render_png(
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region))]
 pub async fn create_squad(
     db: &SqlitePool,
     name: &SquadName,
@@ -665,6 +682,7 @@ fn invite_token() -> String {
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn squad(db: &SqlitePool, id: &str) -> anyhow::Result<Option<Squad>> {
     Ok(sqlx::query_as(
         "SELECT id, name, region, discord_webhook, visibility, invite_token
@@ -680,6 +698,7 @@ pub async fn squad(db: &SqlitePool, id: &str) -> anyhow::Result<Option<Squad>> {
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn squad_by_invite(db: &SqlitePool, token: &str) -> anyhow::Result<Option<Squad>> {
     Ok(sqlx::query_as(
         "SELECT id, name, region, discord_webhook, visibility, invite_token
@@ -695,6 +714,7 @@ pub async fn squad_by_invite(db: &SqlitePool, token: &str) -> anyhow::Result<Opt
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn join(db: &SqlitePool, squad_id: &str, user_id: i64) -> anyhow::Result<()> {
     sqlx::query(
         "INSERT INTO squad_members (squad_id, user_id, role, joined_at) VALUES (?, ?, 'member', ?)
@@ -714,6 +734,7 @@ pub async fn join(db: &SqlitePool, squad_id: &str, user_id: i64) -> anyhow::Resu
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn claim(db: &SqlitePool, squad_id: &str, user_id: i64) -> anyhow::Result<bool> {
     let mut tx = begin_write(db).await?;
     let claimed = sqlx::query(
@@ -743,6 +764,7 @@ pub async fn claim(db: &SqlitePool, squad_id: &str, user_id: i64) -> anyhow::Res
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn set_visibility(
     db: &SqlitePool,
     squad_id: &str,
@@ -761,6 +783,7 @@ pub async fn set_visibility(
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn reset_invite(db: &SqlitePool, squad_id: &str) -> anyhow::Result<()> {
     sqlx::query("UPDATE squads SET invite_token = ? WHERE id = ?")
         .bind(invite_token())
@@ -775,6 +798,7 @@ pub async fn reset_invite(db: &SqlitePool, squad_id: &str) -> anyhow::Result<()>
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn role(db: &SqlitePool, squad_id: &str, user_id: i64) -> anyhow::Result<Option<Role>> {
     let role: Option<String> =
         sqlx::query_scalar("SELECT role FROM squad_members WHERE squad_id = ? AND user_id = ?")
@@ -797,6 +821,7 @@ pub struct User {
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn upsert_user(
     db: &SqlitePool,
     identity: &zesquad_core::account::Identity,
@@ -820,6 +845,7 @@ pub async fn upsert_user(
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn create_session(
     db: &SqlitePool,
     user_id: i64,
@@ -848,6 +874,7 @@ pub async fn create_session(
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn session_user(
     db: &SqlitePool,
     token_hash: &str,
@@ -866,6 +893,7 @@ pub async fn session_user(
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn extend_session(
     db: &SqlitePool,
     token_hash: &str,
@@ -884,6 +912,7 @@ pub async fn extend_session(
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn user_created(db: &SqlitePool, user_id: i64) -> anyhow::Result<i64> {
     Ok(
         sqlx::query_scalar("SELECT created_at FROM users WHERE id = ?")
@@ -898,6 +927,7 @@ pub async fn user_created(db: &SqlitePool, user_id: i64) -> anyhow::Result<i64> 
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn delete_sessions(db: &SqlitePool, user_id: i64) -> anyhow::Result<()> {
     sqlx::query("DELETE FROM sessions WHERE user_id = ?")
         .bind(user_id)
@@ -921,6 +951,7 @@ pub struct Inheritance {
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn inheritances<'e>(
     db: impl sqlx::SqliteExecutor<'e>,
     user_id: i64,
@@ -947,6 +978,7 @@ pub async fn inheritances<'e>(
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn delete_user(db: &SqlitePool, user_id: i64) -> anyhow::Result<()> {
     let mut tx = begin_write(db).await?;
     let owned = inheritances(&mut *tx, user_id).await?;
@@ -994,6 +1026,7 @@ pub struct SquadMember {
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn squad_members(db: &SqlitePool, squad_id: &str) -> anyhow::Result<Vec<SquadMember>> {
     Ok(sqlx::query_as(
         "SELECT m.user_id, u.battletag, m.role, m.joined_at
@@ -1010,6 +1043,7 @@ pub async fn squad_members(db: &SqlitePool, squad_id: &str) -> anyhow::Result<Ve
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn leave(db: &SqlitePool, squad_id: &str, user_id: i64) -> anyhow::Result<()> {
     sqlx::query("DELETE FROM squad_members WHERE squad_id = ? AND user_id = ? AND role = 'member'")
         .bind(squad_id)
@@ -1025,6 +1059,7 @@ pub async fn leave(db: &SqlitePool, squad_id: &str, user_id: i64) -> anyhow::Res
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn remove_member(db: &SqlitePool, squad_id: &str, user_id: i64) -> anyhow::Result<()> {
     let mut tx = begin_write(db).await?;
     let removed = sqlx::query(
@@ -1051,6 +1086,7 @@ pub async fn remove_member(db: &SqlitePool, squad_id: &str, user_id: i64) -> any
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn delete_squad(db: &SqlitePool, squad_id: &str) -> anyhow::Result<()> {
     sqlx::query("DELETE FROM squads WHERE id = ?")
         .bind(squad_id)
@@ -1062,6 +1098,7 @@ pub async fn delete_squad(db: &SqlitePool, squad_id: &str) -> anyhow::Result<()>
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn delete_session(db: &SqlitePool, token_hash: &str) -> anyhow::Result<()> {
     sqlx::query("DELETE FROM sessions WHERE token_hash = ?")
         .bind(token_hash)
@@ -1105,6 +1142,7 @@ pub struct PublicSquad {
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn public_squads(db: &SqlitePool) -> anyhow::Result<Vec<PublicSquad>> {
     Ok(sqlx::query_as(
         "SELECT s.id, s.name, s.region,
@@ -1120,6 +1158,7 @@ pub async fn public_squads(db: &SqlitePool) -> anyhow::Result<Vec<PublicSquad>> 
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn member_squads(db: &SqlitePool, user_id: i64) -> anyhow::Result<Vec<SquadSummary>> {
     Ok(sqlx::query_as(
         "SELECT s.id, s.name, s.visibility, m.role,
@@ -1137,6 +1176,7 @@ pub async fn member_squads(db: &SqlitePool, user_id: i64) -> anyhow::Result<Vec<
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn squad_summaries(db: &SqlitePool, ids: &[String]) -> anyhow::Result<Vec<SquadSummary>> {
     let mut found: Vec<SquadSummary> = sqlx::query_as(
         "SELECT s.id, s.name, s.visibility,
@@ -1153,6 +1193,7 @@ pub async fn squad_summaries(db: &SqlitePool, ids: &[String]) -> anyhow::Result<
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn rename_squad(db: &SqlitePool, id: &str, name: &SquadName) -> anyhow::Result<()> {
     sqlx::query("UPDATE squads SET name = ? WHERE id = ?")
         .bind(name.as_str())
@@ -1167,6 +1208,7 @@ pub async fn rename_squad(db: &SqlitePool, id: &str, name: &SquadName) -> anyhow
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region))]
 pub async fn add_character(
     db: &SqlitePool,
     squad_id: &str,
@@ -1226,6 +1268,7 @@ async fn insert_tag(
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn remove_character(db: &SqlitePool, squad_id: &str, id: i64) -> anyhow::Result<()> {
     sqlx::query("DELETE FROM characters WHERE squad_id = ? AND id = ?")
         .bind(squad_id)
@@ -1240,6 +1283,7 @@ pub async fn remove_character(db: &SqlitePool, squad_id: &str, id: i64) -> anyho
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn add_tags(
     db: &SqlitePool,
     squad_id: &str,
@@ -1265,6 +1309,7 @@ pub async fn add_tags(
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn remove_tag(
     db: &SqlitePool,
     squad_id: &str,
@@ -1288,6 +1333,7 @@ pub async fn remove_tag(
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn request_refresh(db: &SqlitePool, squad_id: &str, id: i64) -> anyhow::Result<()> {
     sqlx::query(
         "UPDATE armory SET status = 'pending' WHERE (region, char_key) =
@@ -1381,6 +1427,7 @@ struct MemberRow {
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn members(
     db: &SqlitePool,
     cache: &ArmoryCache,
@@ -1467,6 +1514,7 @@ async fn load_armory(db: &SqlitePool, region: &str, key: &str) -> anyhow::Result
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn tag_colours(
     db: &SqlitePool,
     squad_id: &str,
@@ -1487,6 +1535,7 @@ pub async fn tag_colours(
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn set_tag_colour(
     db: &SqlitePool,
     squad_id: &str,
@@ -1519,6 +1568,7 @@ pub async fn set_tag_colour(
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn due(
     db: &SqlitePool,
     now: i64,
@@ -1553,6 +1603,7 @@ pub enum Fetched<E = Endpoint> {
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn store(
     db: &SqlitePool,
     region: &str,
@@ -1643,6 +1694,7 @@ pub type GuildCache = Cache<Arc<GuildData>>;
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region))]
 pub async fn guild(
     db: &SqlitePool,
     cache: &GuildCache,
@@ -1715,6 +1767,7 @@ async fn load_guild(db: &SqlitePool, region: Region, slug: &Slug) -> anyhow::Res
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region))]
 pub async fn add_guild(db: &SqlitePool, region: Region, slug: &Slug) -> anyhow::Result<bool> {
     let added = sqlx::query(
         "INSERT INTO guilds (region, slug, viewed_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
@@ -1733,6 +1786,7 @@ pub async fn add_guild(db: &SqlitePool, region: Region, slug: &Slug) -> anyhow::
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region))]
 pub async fn viewed_guild(db: &SqlitePool, region: Region, slug: &Slug) -> anyhow::Result<()> {
     let now = now();
     sqlx::query("UPDATE guilds SET viewed_at = ? WHERE region = ? AND slug = ? AND viewed_at <= ?")
@@ -1750,6 +1804,7 @@ pub async fn viewed_guild(db: &SqlitePool, region: Region, slug: &Slug) -> anyho
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn due_guilds(
     db: &SqlitePool,
     now: i64,
@@ -1779,6 +1834,7 @@ pub async fn due_guilds(
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region))]
 pub async fn store_guild(
     db: &SqlitePool,
     region: Region,
@@ -1841,6 +1897,7 @@ fn uint(n: i64) -> u64 {
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region, house))]
 pub async fn auctions_checked_at(
     db: &SqlitePool,
     region: Region,
@@ -1861,6 +1918,7 @@ pub async fn auctions_checked_at(
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region, house))]
 pub async fn store_auctions(
     db: &SqlitePool,
     region: Region,
@@ -1888,6 +1946,7 @@ pub struct Turnover<'a> {
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region, house))]
 pub async fn store_auctions_with(
     db: &SqlitePool,
     region: Region,
@@ -1998,6 +2057,7 @@ pub async fn store_auctions_with(
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region, house))]
 pub async fn last_listings(
     db: &SqlitePool,
     region: Region,
@@ -2024,6 +2084,7 @@ pub struct DumpsModified {
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region, house))]
 pub async fn auctions_modified(
     db: &SqlitePool,
     region: Region,
@@ -2049,6 +2110,7 @@ pub async fn auctions_modified(
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region, house))]
 pub async fn set_auctions_modified(
     db: &SqlitePool,
     region: Region,
@@ -2074,6 +2136,7 @@ pub async fn set_auctions_modified(
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region, house))]
 pub async fn auctions_unchanged(
     db: &SqlitePool,
     region: Region,
@@ -2096,6 +2159,7 @@ pub async fn auctions_unchanged(
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region, house))]
 pub async fn auctions_failed(
     db: &SqlitePool,
     region: Region,
@@ -2122,6 +2186,7 @@ pub async fn auctions_failed(
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region, house))]
 pub async fn latest_snapshot_at(
     db: &SqlitePool,
     region: Region,
@@ -2145,6 +2210,7 @@ pub async fn latest_snapshot_at(
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region, house))]
 pub async fn latest_auctions(
     db: &SqlitePool,
     region: Region,
@@ -2172,6 +2238,7 @@ pub struct StoredRanking {
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region))]
 pub async fn ranking(db: &SqlitePool, region: Region) -> anyhow::Result<Option<StoredRanking>> {
     let row: Option<(i64, String, String)> =
         sqlx::query_as("SELECT version, source, ranked FROM auction_rankings WHERE region = ?")
@@ -2190,6 +2257,7 @@ pub async fn ranking(db: &SqlitePool, region: Region) -> anyhow::Result<Option<S
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region))]
 pub async fn store_ranking(
     db: &SqlitePool,
     region: Region,
@@ -2253,6 +2321,7 @@ type DailyRow = (u32, i64, i64, Option<i64>, i64, i64, i64);
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region, house))]
 pub async fn daily_auctions(
     db: &SqlitePool,
     region: Region,
@@ -2292,6 +2361,7 @@ pub async fn daily_auctions(
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region, house))]
 pub async fn condense_auctions(
     db: &SqlitePool,
     region: Region,
@@ -2447,6 +2517,7 @@ async fn condense_sales(
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region, house))]
 pub async fn sales_since(
     db: &SqlitePool,
     region: Region,
@@ -2509,6 +2580,7 @@ pub struct HouseStatus {
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region, house))]
 pub async fn house_status(
     db: &SqlitePool,
     region: Region,
@@ -2564,6 +2636,7 @@ pub struct PriceRange {
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region, house))]
 pub async fn price_ranges(
     db: &SqlitePool,
     region: Region,
@@ -2617,6 +2690,7 @@ pub struct PricePoint {
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region, house))]
 pub async fn price_series(
     db: &SqlitePool,
     region: Region,
@@ -2676,6 +2750,7 @@ pub struct ItemHistory {
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region, house))]
 pub async fn item_history(
     db: &SqlitePool,
     region: Region,
@@ -2769,6 +2844,7 @@ pub async fn item_history(
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region, house))]
 pub async fn item_hours(
     db: &SqlitePool,
     region: Region,
@@ -2836,6 +2912,7 @@ pub async fn item_hours(
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region, house))]
 pub async fn item_reach(
     db: &SqlitePool,
     region: Region,
@@ -2866,6 +2943,7 @@ pub async fn item_reach(
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region, house))]
 pub async fn item_now(
     db: &SqlitePool,
     region: Region,
@@ -2904,6 +2982,7 @@ pub async fn item_now(
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn item_seen(db: &SqlitePool, item: u32) -> anyhow::Result<bool> {
     let row: Option<(i64,)> = sqlx::query_as("SELECT 1 FROM items WHERE id = ?")
         .bind(item)
@@ -3288,6 +3367,7 @@ mod tests {
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn items_due(
     db: &SqlitePool,
     missing_before: i64,
@@ -3327,6 +3407,7 @@ pub enum ItemFetch<'a> {
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn store_item(
     db: &SqlitePool,
     id: u32,
@@ -3378,6 +3459,7 @@ pub async fn store_item(
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn icons_due(
     db: &SqlitePool,
     missing_before: i64,
@@ -3413,6 +3495,7 @@ pub enum IconFetch<'a> {
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn store_icon(
     db: &SqlitePool,
     id: u32,
@@ -3461,6 +3544,7 @@ pub struct ItemCounts {
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn item_counts(db: &SqlitePool) -> anyhow::Result<ItemCounts> {
     let (seen, forever, classic, missing, failed, icons): (i64, i64, i64, i64, i64, i64) =
         sqlx::query_as(
@@ -3489,6 +3573,7 @@ pub async fn item_counts(db: &SqlitePool) -> anyhow::Result<ItemCounts> {
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn item_name(db: &SqlitePool, id: u32) -> anyhow::Result<Option<String>> {
     let row: Option<(Option<String>,)> = sqlx::query_as("SELECT name FROM items WHERE id = ?")
         .bind(id)
@@ -3523,6 +3608,7 @@ impl FoundItem {
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn search_items(
     db: &SqlitePool,
     search: &str,
@@ -3550,6 +3636,7 @@ pub async fn search_items(
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn items_by_id(db: &SqlitePool, ids: &[u32]) -> anyhow::Result<Vec<FoundItem>> {
     Ok(sqlx::query_as(
         "SELECT id, name, COALESCE(quality, '') AS quality, icon, sell_price FROM items
@@ -3567,6 +3654,7 @@ pub async fn items_by_id(db: &SqlitePool, ids: &[u32]) -> anyhow::Result<Vec<Fou
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn vendor_prices(db: &SqlitePool) -> anyhow::Result<HashMap<u32, u64>> {
     let rows: Vec<(u32, i64)> =
         sqlx::query_as("SELECT id, sell_price FROM items WHERE sell_price IS NOT NULL")
@@ -3580,6 +3668,7 @@ pub async fn vendor_prices(db: &SqlitePool) -> anyhow::Result<HashMap<u32, u64>>
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn items_changed_at(db: &SqlitePool) -> anyhow::Result<Option<i64>> {
     let (at,): (Option<i64>,) = sqlx::query_as("SELECT MAX(fetched_at) FROM items")
         .fetch_one(db)
@@ -3592,6 +3681,7 @@ pub async fn items_changed_at(db: &SqlitePool) -> anyhow::Result<Option<i64>> {
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region, house))]
 pub async fn condensed_through(
     db: &SqlitePool,
     region: Region,
@@ -3612,6 +3702,7 @@ pub async fn condensed_through(
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all, fields(%region, house))]
 pub async fn day_prices(
     db: &SqlitePool,
     region: Region,

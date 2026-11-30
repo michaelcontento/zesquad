@@ -7,9 +7,11 @@
 //! OTEL_EXPORTER_OTLP_HEADERS=x-honeycomb-team=<ingest key>
 //! ```
 //!
-//! Spans are what's exported: each request (named by route, never the URI) with the events
-//! logged inside it, such as slow statements, and the auction ranking. Events logged outside
-//! any span only go to the log.
+//! Spans are what's exported: each request (named by route, never the URI) and each piece of
+//! background work, with the database calls made in them and the events logged inside, such as
+//! slow statements. A database call made outside any span (the background loops checking
+//! whether anything is due) isn't exported: on its own it would be a trace every minute that
+//! says nothing. Events logged outside any span only go to the log.
 
 use opentelemetry::KeyValue;
 use opentelemetry::trace::TracerProvider as _;
@@ -17,7 +19,11 @@ use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::trace::SdkTracerProvider;
 use tracing::Subscriber;
 use tracing_subscriber::Layer;
+use tracing_subscriber::filter::DynFilterFn;
 use tracing_subscriber::registry::LookupSpan;
+
+/// Where the database calls' spans come from.
+const DB_TARGET: &str = "zesquad::db";
 
 /// Exports spans while it lives; [`Exporter::shutdown`] sends what's still queued.
 pub struct Exporter {
@@ -54,13 +60,19 @@ impl Exporter {
         Ok(Some(Self { provider }))
     }
 
-    /// The `tracing` layer that hands spans to this exporter.
+    /// The `tracing` layer that hands spans to this exporter, all but database calls made
+    /// outside any other span.
     #[must_use]
     pub fn layer<S>(&self) -> impl Layer<S> + use<S>
     where
         S: Subscriber + for<'span> LookupSpan<'span>,
     {
-        tracing_opentelemetry::layer().with_tracer(self.provider.tracer("zesquad"))
+        let part_of_something = DynFilterFn::new(|meta, cx| {
+            !(meta.is_span() && meta.target() == DB_TARGET && cx.lookup_current().is_none())
+        });
+        tracing_opentelemetry::layer()
+            .with_tracer(self.provider.tracer("zesquad"))
+            .with_filter(part_of_something)
     }
 
     /// Sends the spans still queued and stops.
