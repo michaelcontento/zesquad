@@ -63,7 +63,7 @@ pub struct ServeArgs {
     #[arg(long, env = "ZESQUAD_PASSWORD", hide_env_values = true)]
     pub password: Option<String>,
     /// Follow auction house prices (EU and US, PVE and PVP, both factions): a snapshot about
-    /// hourly, kept a week, and daily prices kept for good. Needs the Battle.net credentials.
+    /// hourly, kept two weeks, and daily prices kept for good. Needs the Battle.net credentials.
     #[arg(long, env = "ZESQUAD_AUCTIONS")]
     pub auctions: bool,
     #[command(flatten)]

@@ -137,13 +137,16 @@ through the houses:
   highest of the snapshots' medians, average units, number of snapshots. (The lowest median,
   `low_price`, is kept since 2026-11-29: days condensed before that whose snapshots were gone
   have none.) `condensed_through` remembers how far.
-- Snapshots older than seven whole days are deleted, but never before their day is condensed.
+- Snapshots older than fourteen whole days are deleted, but never before their day is
+  condensed. Two weeks give an item's hours of the day a dozen samples an hour.
 
 - Each stored snapshot is compared with the one before to estimate what sold (see Sales).
 
 Sizes, measured on 2026-11-20: a big house has about 6,600-7,000 different items, so a round of
 snapshots is about 54,000 rows, 2.2 MB in SQLite. Hourly for a week that's about 9 million
-rows, under 400 MB. `auction_daily` grows by the same 2.2 MB a day, about 800 MB a year.
+rows, under 400 MB; snapshots and sales together came to about 45 MB a day across the eight
+houses on 2026-11-30, so about 630 MB for the two weeks kept. `auction_daily` grows by the
+same 2.2 MB a day, about 800 MB a year.
 Fetching and reading a house's two dumps takes about a second.
 
 `auction_snapshot_times` has a row per stored snapshot. Pages count snapshots there, and find a

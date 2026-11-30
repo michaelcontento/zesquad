@@ -22,7 +22,7 @@ const TICK: Duration = Duration::from_mins(1);
 /// own, so a dump is fetched up to four times an hour; one that hasn't changed isn't stored.
 const CHECK_EVERY: i64 = 15 * 60;
 /// Whole days of snapshots kept; older days are only kept condensed.
-const KEEP_DAYS: i64 = 7;
+pub const KEEP_DAYS: i64 = 14;
 /// Items asked about per round, at most two requests each, and icons, one each: the first
 /// 7,600 or so take about an hour, at most 21,600 requests, within Battle.net's 36,000 an hour.
 const ITEMS_PER_ROUND: u32 = 120;

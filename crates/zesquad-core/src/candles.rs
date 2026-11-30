@@ -47,7 +47,7 @@ impl Resolution {
         }
     }
 
-    /// How far back the chart goes: hourly prices are only kept for a week.
+    /// How far back the chart goes: a week of hourly candles (snapshots are kept two weeks).
     #[must_use]
     pub fn span(self) -> i64 {
         match self {
