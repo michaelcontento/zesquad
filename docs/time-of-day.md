@@ -97,8 +97,9 @@ Many items sell a handful a day, while the whole house shows plainly when people
 Usually the house line answers "is there trade volume at this hour?" and the item's bars only
 say whether this item follows it.
 
-The estimates' caveats carry over. Cancelled auctions look like sales, so items people undercut
-and relist often read high. Auctions listed and bought within the hour are never seen, so quick
+The estimates' caveats carry over. Most cancelled commodity auctions are told apart, but
+cancelling the first in line and cancelled gear still look like sales, so items people relist
+often read high. Auctions listed and bought within the hour are never seen, so quick
 sellers read low.
 
 ## Which clock

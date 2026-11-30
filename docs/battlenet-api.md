@@ -252,9 +252,16 @@ Forever has no realms (see Verified), so auctions hang off **rulesets** instead,
   an auction gone by the next dump, with more time left than passed, was bought or cancelled.
   `time_left` is `SHORT`, `MEDIUM`, `LONG` or `VERY_LONG`, the bands the game shows: under 30
   minutes, 30 minutes to 2 hours, 2 to 12 hours, over 12 hours (retail's `AUCTION_TIME_LEFT*`
-  strings). **Not verified on Forever** yet: the bands, that an auction keeps its id while it's
-  up, and that a partly bought commodity auction keeps its id with a smaller `quantity` (as on
-  retail). The archived dumps can check all three.
+  strings). The bands aren't verified on Forever yet.
+- **Ids stay and rise.** An auction keeps its id while it's up, and a partly bought commodity
+  auction keeps its id with a smaller `quantity` (as on retail). New auctions get higher ids
+  than older ones. Seen comparing consecutive dumps of EU house 111, 2026-11-30.
+- **Commodities at one price sell newest first** (last in, first out), so matching the lowest
+  price puts a listing first in line and undercutting by a copper gains nothing; Forever does
+  this against undercutting wars (players' reports). Checked on consecutive dumps of EU house
+  111, 14:22 and 15:22 UTC on 2026-11-30: at the 378 prices where a stack was partly bought
+  (where that hour's buying stopped) and other auctions were up at the same price, the 4,170
+  of those left untouched were all older than the partly bought one, none newer.
 - **Size**: one big house is about 150k item auctions (28 MB of formatted JSON) plus 125k
   commodity auctions (19 MB); about 2.6 MB gzipped. Both dumps arrive in a few seconds with
   `Accept-Encoding: gzip`.

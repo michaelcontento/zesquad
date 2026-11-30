@@ -7,10 +7,11 @@
 //!
 //! Cancelled auctions look the same as bought ones, and people who are undercut cancel and
 //! relist all day. Commodities give them away: a commodity purchase always takes the cheapest
-//! units first, so a commodity auction gone while a cheaper one of the same item stayed up
-//! untouched wasn't bought. It was cancelled, and doesn't count. Item auctions (gear) are
-//! picked one by one, so a gone one with time to spare still counts as sold: those estimates
-//! are on the high side for gear people relist often.
+//! units first and, at the same price, the newest auction first (last in, first out; ids rise
+//! with listing time). So a commodity auction gone while one ahead of it in that order stayed up
+//! untouched (a cheaper one, or a newer one at its price) wasn't bought. It was cancelled, and
+//! doesn't count. Item auctions (gear) are picked one by one, so a gone one with time to spare
+//! still counts as sold: those estimates are on the high side for gear people relist often.
 //!
 //! Sales listed and bought between two dumps are never seen, and auctions that could have expired
 //! are left out, so the estimate is on the low side for items that sell within minutes.
@@ -110,6 +111,7 @@ pub struct Sales {
 /// the second isn't later.
 #[must_use]
 pub fn compare(before: &[Listing], after: &[Listing], seconds: i64) -> Option<Sales> {
+    use std::cmp::Reverse;
     use std::collections::{BTreeMap, HashMap};
     if !(1..=MAX_GAP).contains(&seconds) {
         return None;
@@ -123,14 +125,16 @@ pub fn compare(before: &[Listing], after: &[Listing], seconds: i64) -> Option<Sa
             (was, later.next_if(|l| l.id == was.id))
         })
         .collect();
-    // Per commodity, the cheapest auction up all along and untouched: nothing dearer was bought.
-    let mut untouched: HashMap<u32, u64> = HashMap::new();
+    // Per commodity, the first auction in the buying order that stayed up untouched: nothing
+    // after it was bought.
+    let mut untouched: HashMap<u32, (u64, Reverse<u64>)> = HashMap::new();
     for (was, now) in &pairs {
         if let (true, Some(price), Some(now)) = (was.commodity, was.unit_price, now)
             && now.quantity >= was.quantity
         {
-            let floor = untouched.entry(was.item).or_insert(price);
-            *floor = (*floor).min(price);
+            let place = (price, Reverse(was.id));
+            let first = untouched.entry(was.item).or_insert(place);
+            *first = (*first).min(place);
         }
     }
     let mut by_item: BTreeMap<u32, ItemSales> = BTreeMap::new();
@@ -138,12 +142,12 @@ pub fn compare(before: &[Listing], after: &[Listing], seconds: i64) -> Option<Sa
         let sold = match now {
             // Still up: part of a stack may have been bought.
             Some(now) => was.quantity.saturating_sub(now.quantity),
-            // Gone while a cheaper one stayed: cancelled.
+            // Gone while one ahead of it in the buying order stayed: cancelled.
             None if was.commodity
                 && was
                     .unit_price
                     .zip(untouched.get(&was.item))
-                    .is_some_and(|(price, &floor)| price > floor) =>
+                    .is_some_and(|(price, &first)| (price, Reverse(was.id)) > first) =>
             {
                 0
             }
@@ -382,6 +386,22 @@ mod tests {
                 value: 100 + 100 + 150,
                 high: 25,
             }]
+        );
+        // At one price the newest sells first: with the newer 12 still up untouched, the older
+        // 11 gone was cancelled (and 14, dearer, too); with the older 13 still up, 14 gone was
+        // bought.
+        let same_price = [
+            commodity(11, 6, 50),
+            commodity(12, 2, 50),
+            commodity(13, 1, 60),
+            commodity(14, 3, 60),
+        ];
+        let left = [commodity(12, 2, 50), commodity(13, 1, 60)];
+        assert_eq!(compare(&same_price, &left, HOUR).unwrap().items, []);
+        let left = [commodity(13, 1, 60)];
+        assert_eq!(
+            compare(&same_price, &left, HOUR).unwrap().items[0].sold,
+            6 + 2 + 3
         );
         // As item auctions, picked one by one, they'd all count.
         let items: Vec<Listing> = before
