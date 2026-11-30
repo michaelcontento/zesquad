@@ -2675,15 +2675,18 @@ async fn item_page(
         now - PRICE_DAYS * auctions::DAY,
     )
     .await?;
+    // Half a day before the week too, if still kept, so its first hours can be measured.
+    let week = now - PRICE_DAYS * auctions::DAY;
     let (points, compared) = db::item_hours(
         &state.db,
         house.region,
         house.id,
         id,
-        now - PRICE_DAYS * auctions::DAY,
+        week - time_of_day::HALF_WINDOW,
     )
     .await?;
-    let hours = time_of_day::profile(&points, &compared, zone).and_then(|p| hours_chart(&p, zone));
+    let hours = time_of_day::profile(&points, &compared, zone, week)
+        .and_then(|p| hours_chart(&p, zone, now));
 
     Ok(ItemPage {
         nav,
@@ -2900,7 +2903,7 @@ fn item_chart(candles: &[candles::Candle], res: candles::Resolution) -> Option<I
 }
 
 /// The hours of the day laid out, with each hour's and each cell's tooltip.
-fn hours_chart(p: &time_of_day::Profile, zone: Zone) -> Option<HoursChart> {
+fn hours_chart(p: &time_of_day::Profile, zone: Zone, now: i64) -> Option<HoursChart> {
     use time_of_day::percent;
     let band = time_of_day::band_chart(p, HOURS_SIZE);
     let heat = time_of_day::heatmap(p, HOURS_SIZE.plot_w, HEAT_ROW_H);
@@ -2932,7 +2935,7 @@ fn hours_chart(p: &time_of_day::Profile, zone: Zone) -> Option<HoursChart> {
                 "{:02}:00–{:02}:59 {}\nlowest listing {}\nmedian {}\n{} on sale · {} sold an hour · house {} an hour",
                 h.hour,
                 h.hour,
-                zone.label(),
+                zone.abbrev(now),
                 spread(h.lowest),
                 spread(h.median),
                 h.on_sale.map_or_else(|| "–".to_owned(), |n| n.to_string()),
@@ -2949,7 +2952,9 @@ fn hours_chart(p: &time_of_day::Profile, zone: Zone) -> Option<HoursChart> {
                     "{} {:02}:00 {}\nlowest listing {}, {} against the 24 hours around it",
                     auctions::day_label(c.cell.day),
                     c.cell.hour,
-                    zone.label(),
+                    // The local time read as UTC: off by the offset, which only matters in
+                    // the hours around a change of clock.
+                    zone.abbrev(c.cell.day * auctions::DAY + i64::from(c.cell.hour) * 3_600),
                     auctions::money(c.cell.lowest),
                     percent(c.cell.pct),
                 )

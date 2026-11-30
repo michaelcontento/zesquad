@@ -3541,8 +3541,12 @@ async fn an_items_page_shows_its_hours_of_the_day() {
     assert!(page.contains("Each hour of the day in Central European time"));
     let hours = titles(&page, r#"<g class="hour">"#);
     assert_eq!(hours.len(), 24);
+    // CET, or CEST in summer.
+    let cet = Zone::Cet.abbrev(zesquad::db::now());
     assert!(
-        hours[4].starts_with("04:00–04:59 CET\nlowest listing −20% (middle half −20% to −20%,"),
+        hours[4].starts_with(&format!(
+            "04:00–04:59 {cet}\nlowest listing −20% (middle half −20% to −20%,"
+        )),
         "{}",
         hours[4]
     );
@@ -3560,7 +3564,7 @@ async fn an_items_page_shows_its_hours_of_the_day() {
     );
     // The heatmap: a cell per hour measured, the 04:00s cheaper.
     let cells = titles(&page, r#"<g class="cell "#);
-    let fours: Vec<&String> = cells.iter().filter(|c| c.contains(" 04:00 CET")).collect();
+    let fours: Vec<&String> = cells.iter().filter(|c| c.contains(" 04:00 CE")).collect();
     assert!(fours.len() >= 4, "{cells:?}");
     assert!(
         fours
@@ -3572,15 +3576,17 @@ async fn an_items_page_shows_its_hours_of_the_day() {
     // Nine in ten cells are at 0%, so the scale is the least it goes: 1%.
     assert!(page.contains("full colour at ±1% or more"));
 
-    // In US Eastern time the same hour is 22:00 (23:00 in summer), and the links keep it.
+    // Read in US Eastern time, Light Leather's dip is at 22:00, and the links keep the clock.
     let (_, page) = app
-        .get("/auctions/items/2589?region=eu&house=113&tz=et")
+        .get("/auctions/items/2318?region=eu&house=113&tz=et")
         .await;
     assert_eq!(picked(&page)[3], "ET");
     let hours = titles(&page, r#"<g class="hour">"#);
-    let dip = (Zone::Cet.offset(today) - Zone::Eastern.offset(today)) / 3_600;
-    let et = usize::try_from((4 - dip).rem_euclid(24)).unwrap();
-    assert!(hours[et].contains("lowest listing −20%"), "{}", hours[et]);
+    assert!(hours[22].contains("lowest listing −20%"), "{}", hours[22]);
+    assert!(hours[4].contains("lowest listing 0%"), "{}", hours[4]);
+    let (_, page) = app
+        .get("/auctions/items/2589?region=eu&house=113&tz=et")
+        .await;
     assert!(
         page.contains(
             r#"href="/auctions/items/2589?region=eu&#38;house=113&#38;res=day&#38;tz=et""#
@@ -3802,40 +3808,35 @@ async fn the_auction_overview_is_ranked_once_until_its_data_changes() {
     }
 }
 
-// For the overview: two whole days of hourly snapshots of EU Horde PvP, condensed as the sync
-// does (2589 goes from 1s to 4s 50c, Light Leather halves, 4306 jumps but has too little on
-// sale to count), and EU's PvE houses now, with 2589 five times dearer on the Horde side.
-/// Six days of hourly snapshots in EU Horde `PvP` up to `today`: 2589's lowest listing is 1s,
-/// but 80c at 04:00 CET; each hour compared with the one before, 3 sold in the hour to 05:00
-/// CET and the house selling 40 an hour, 100 in that one.
+/// Six days of hourly snapshots in EU Horde `PvP` up to `today`, on the hour: 2589's lowest
+/// listing is 1s, but 80c at 04:00 CET; Light Leather's (2318) is 10s, but 8s at 22:00 US
+/// Eastern, so each zone has a dip of its own whatever the daylight saving in the week. Each
+/// hour compared with the one before: 3 of 2589 sold in the hour to 05:00 CET, and the house
+/// selling 40 an hour, 100 in that one.
 async fn seed_hours(db: &sqlx::SqlitePool, today: i64) {
     use zesquad_core::auctions::{DAY, ItemPrices, Snapshot};
     use zesquad_core::time_of_day::Zone;
+    let prices = |item, lowest| ItemPrices {
+        item,
+        min_price: lowest,
+        median_price: 2 * lowest,
+        quantity: 30,
+        auctions: 6,
+    };
     for hour in 0..6 * 24 {
-        let at = today - 6 * DAY + hour * 3_600 + 60;
+        let at = today - 6 * DAY + hour * 3_600;
         let cet = Zone::Cet.day_hour(at).1;
-        let lowest = if cet == 4 { 80 } else { 100 };
+        let et = Zone::Eastern.day_hour(at).1;
         let snapshot = Snapshot {
-            items: vec![ItemPrices {
-                item: 2589,
-                min_price: lowest,
-                median_price: 2 * lowest,
-                quantity: 30,
-                auctions: 6,
-            }],
+            items: vec![
+                prices(2318, if et == 22 { 800 } else { 1_000 }),
+                prices(2589, if cet == 4 { 80 } else { 100 }),
+            ],
             fingerprint: u64::try_from(at).unwrap(),
         };
         zesquad::db::store_auctions(db, Region::Eu, 113, at, &snapshot)
             .await
             .unwrap();
-        sqlx::query(
-            "UPDATE auction_snapshot_times SET compared = 3600
-             WHERE region = 'eu' AND house = 113 AND at = ?",
-        )
-        .bind(at)
-        .execute(db)
-        .await
-        .unwrap();
         let (item, house) = if cet == 5 { (3, 97) } else { (0, 40) };
         for (id, sold) in [(2589, item), (2318, house)] {
             sqlx::query(
@@ -3849,9 +3850,21 @@ async fn seed_hours(db: &sqlx::SqlitePool, today: i64) {
             .await
             .unwrap();
         }
+        sqlx::query(
+            "UPDATE auction_snapshot_times SET compared = 3600, sold = ?
+             WHERE region = 'eu' AND house = 113 AND at = ?",
+        )
+        .bind(item + house)
+        .bind(at)
+        .execute(db)
+        .await
+        .unwrap();
     }
 }
 
+// For the overview: two whole days of hourly snapshots of EU Horde PvP, condensed as the sync
+// does (2589 goes from 1s to 4s 50c, Light Leather halves, 4306 jumps but has too little on
+// sale to count), and EU's PvE houses now, with 2589 five times dearer on the Horde side.
 async fn seed_overview(db: &sqlx::SqlitePool) {
     use zesquad::db;
     use zesquad_core::auctions::{DAY, ItemPrices, Snapshot};

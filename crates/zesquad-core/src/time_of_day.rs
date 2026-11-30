@@ -48,12 +48,14 @@ impl Zone {
     ];
 
     /// The region's realm time: CET in Europe. US realms span the continent; Eastern stands
-    /// for them.
+    /// for them. No Taiwan house is followed and none of the zones is Taiwan's, so UTC rather
+    /// than a wrong clock.
     #[must_use]
     pub fn realm(region: Region) -> Self {
         match region {
+            Region::Eu => Self::Cet,
             Region::Us => Self::Eastern,
-            _ => Self::Cet,
+            Region::Tw => Self::Utc,
         }
     }
 
@@ -78,7 +80,27 @@ impl Zone {
         }
     }
 
-    /// Short, for the picker and the axis.
+    /// The abbreviation in use at `at`, daylight saving included: CEST in a European summer,
+    /// EDT in an American one. For times read on this clock, so they can be converted.
+    #[must_use]
+    pub fn abbrev(self, at: i64) -> &'static str {
+        let summer = self.offset(at) > self.standard();
+        match (self, summer) {
+            (Self::Utc, _) => "UTC",
+            (Self::Cet, false) => "CET",
+            (Self::Cet, true) => "CEST",
+            (Self::Eastern, false) => "EST",
+            (Self::Eastern, true) => "EDT",
+            (Self::Central, false) => "CST",
+            (Self::Central, true) => "CDT",
+            (Self::Mountain, false) => "MST",
+            (Self::Mountain, true) => "MDT",
+            (Self::Pacific, false) => "PST",
+            (Self::Pacific, true) => "PDT",
+        }
+    }
+
+    /// Short and the same all year, for the picker.
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
@@ -110,30 +132,34 @@ impl Zone {
     #[must_use]
     pub fn offset(self, at: i64) -> i64 {
         let year = Utc::from_unix(at).year;
-        let us = |standard: i64| {
-            let start = nth_sunday(year, 3, 2) * DAY + 2 * HOUR - standard;
-            let end = nth_sunday(year, 11, 1) * DAY + 2 * HOUR - (standard + HOUR);
-            if (start..end).contains(&at) {
-                standard + HOUR
-            } else {
-                standard
-            }
+        let standard = self.standard();
+        let (start, end) = match self {
+            Self::Utc => return 0,
+            Self::Cet => (
+                last_sunday(year, 3) * DAY + HOUR,
+                last_sunday(year, 10) * DAY + HOUR,
+            ),
+            Self::Eastern | Self::Central | Self::Mountain | Self::Pacific => (
+                nth_sunday(year, 3, 2) * DAY + 2 * HOUR - standard,
+                nth_sunday(year, 11, 1) * DAY + 2 * HOUR - (standard + HOUR),
+            ),
         };
+        if (start..end).contains(&at) {
+            standard + HOUR
+        } else {
+            standard
+        }
+    }
+
+    /// The offset outside daylight saving.
+    fn standard(self) -> i64 {
         match self {
             Self::Utc => 0,
-            Self::Cet => {
-                let start = last_sunday(year, 3) * DAY + HOUR;
-                let end = last_sunday(year, 10) * DAY + HOUR;
-                if (start..end).contains(&at) {
-                    2 * HOUR
-                } else {
-                    HOUR
-                }
-            }
-            Self::Eastern => us(-5 * HOUR),
-            Self::Central => us(-6 * HOUR),
-            Self::Mountain => us(-7 * HOUR),
-            Self::Pacific => us(-8 * HOUR),
+            Self::Cet => HOUR,
+            Self::Eastern => -5 * HOUR,
+            Self::Central => -6 * HOUR,
+            Self::Mountain => -7 * HOUR,
+            Self::Pacific => -8 * HOUR,
         }
     }
 
@@ -205,7 +231,7 @@ pub struct Spread {
     pub low: f64,
     pub mid: f64,
     pub high: f64,
-    /// Snapshots behind it.
+    /// Days behind it.
     pub n: usize,
 }
 
@@ -231,7 +257,7 @@ pub struct Cell {
     pub day: i64,
     pub hour: u32,
     pub pct: f64,
-    /// The lowest listing, the median of the hour's snapshots when there were two.
+    /// The lowest listing, the median of the hour's snapshots when there were more than one.
     pub lowest: u64,
 }
 
@@ -245,55 +271,75 @@ pub struct Profile {
     pub cells: Vec<Cell>,
 }
 
-/// `points` (one item's snapshots) and `compared` read on `zone`'s clock. Each snapshot's
-/// lowest listing and median are measured against the median of the snapshots within
-/// [`HALF_WINDOW`] of it, when those reach [`MIN_REACH`] both ways and number
-/// [`MIN_WINDOW`]. Each compared stretch's sales count in the hour of its middle. `None`
-/// when no snapshot could be measured and nothing was compared.
+/// `points` (one item's snapshots) and `compared` read on `zone`'s clock, from `since` on.
+/// Each snapshot's lowest listing and median are measured against the median of the
+/// snapshots within [`HALF_WINDOW`] of it (earlier ones included, so the first hours after
+/// `since` can be measured), when those reach [`MIN_REACH`] both ways and number
+/// [`MIN_WINDOW`]. An hour of a day counts once however many snapshots it had. Each compared
+/// stretch's sales are shared among the clock hours it covers, by how much of it falls in
+/// each. `None` when no snapshot could be measured and nothing was compared.
 #[must_use]
 #[allow(clippy::cast_precision_loss)] // units and seconds, far below 2^52
-pub fn profile(points: &[Point], compared: &[Compared], zone: Zone) -> Option<Profile> {
+pub fn profile(points: &[Point], compared: &[Compared], zone: Zone, since: i64) -> Option<Profile> {
     let mut points = points.to_vec();
     points.sort_by_key(|p| p.at);
-    let mut by_hour: Vec<(Vec<f64>, Vec<f64>, Vec<u64>)> = vec![Default::default(); 24];
-    let mut by_cell: Vec<((i64, u32), f64, u64)> = Vec::new();
-    for (i, p) in points.iter().enumerate() {
+    let mut on_sale: Vec<Vec<u64>> = vec![Vec::new(); 24];
+    // Each measured snapshot: its local day and hour, how far its lowest listing and median
+    // were from the hours around it, and its lowest listing.
+    let mut measured: Vec<((i64, u32), f64, f64, u64)> = Vec::new();
+    for (i, p) in points.iter().enumerate().filter(|(_, p)| p.at >= since) {
         let (day, hour) = zone.day_hour(p.at);
-        by_hour[hour as usize].2.push(p.quantity);
+        on_sale[hour as usize].push(p.quantity);
         let Some((lowest, median)) = reference(&points, i) else {
             continue;
         };
         let pct = |v: u64, r: f64| (v as f64 / r - 1.0) * 100.0;
-        let lo = pct(p.lowest, lowest);
-        by_hour[hour as usize].0.push(lo);
-        by_hour[hour as usize].1.push(pct(p.median, median));
-        by_cell.push(((day, hour), lo, p.lowest));
+        measured.push((
+            (day, hour),
+            pct(p.lowest, lowest),
+            pct(p.median, median),
+            p.lowest,
+        ));
     }
 
-    let mut sold = [(0u64, 0u64, 0i64); 24];
-    for c in compared.iter().filter(|c| c.seconds > 0) {
-        let (_, hour) = zone.day_hour(c.at - c.seconds / 2);
-        let s = &mut sold[hour as usize];
-        s.0 += c.sold;
-        s.1 += c.house_sold;
-        s.2 += c.seconds;
+    // Units sold and seconds compared in each clock hour. Every zone here is a whole number
+    // of hours from UTC, so its hours start where UTC's do.
+    let mut sold = [(0.0f64, 0.0f64, 0i64); 24];
+    for c in compared.iter().filter(|c| c.seconds > 0 && c.at >= since) {
+        let (from, to) = (c.at - c.seconds, c.at);
+        let mut t = from;
+        while t < to {
+            let next = ((t.div_euclid(HOUR) + 1) * HOUR).min(to);
+            let share = (next - t) as f64 / c.seconds as f64;
+            let s = &mut sold[zone.day_hour(t).1 as usize];
+            s.0 += c.sold as f64 * share;
+            s.1 += c.house_sold as f64 * share;
+            s.2 += next - t;
+            t = next;
+        }
     }
 
-    by_cell.sort_by_key(|c| c.0);
-    let cells: Vec<Cell> = by_cell
-        .chunk_by(|a, b| a.0 == b.0)
-        .map(|group| {
-            let mut pcts: Vec<f64> = group.iter().map(|c| c.1).collect();
-            let mut lowest: Vec<u64> = group.iter().map(|c| c.2).collect();
-            lowest.sort_unstable();
-            Cell {
-                day: group[0].0.0,
-                hour: group[0].0.1,
-                pct: quantile(&mut pcts, 0.5),
-                lowest: lowest[(lowest.len() - 1) / 2],
-            }
-        })
-        .collect();
+    // A cell per hour of each day, the median of its snapshots; the hour's spread is over
+    // the cells, a value a day.
+    measured.sort_by_key(|m| m.0);
+    let mut by_hour: Vec<(Vec<f64>, Vec<f64>)> = vec![Default::default(); 24];
+    let mut cells: Vec<Cell> = Vec::new();
+    for group in measured.chunk_by(|a, b| a.0 == b.0) {
+        let (day, hour) = group[0].0;
+        let mut lo: Vec<f64> = group.iter().map(|m| m.1).collect();
+        let mut med: Vec<f64> = group.iter().map(|m| m.2).collect();
+        let mut lowest: Vec<u64> = group.iter().map(|m| m.3).collect();
+        lowest.sort_unstable();
+        let pct = quantile(&mut lo, 0.5);
+        by_hour[hour as usize].0.push(pct);
+        by_hour[hour as usize].1.push(quantile(&mut med, 0.5));
+        cells.push(Cell {
+            day,
+            hour,
+            pct,
+            lowest: lowest[(lowest.len() - 1) / 2],
+        });
+    }
     if cells.is_empty() && sold.iter().all(|s| s.2 == 0) {
         return None;
     }
@@ -302,10 +348,11 @@ pub fn profile(points: &[Point], compared: &[Compared], zone: Zone) -> Option<Pr
 
     let hours = by_hour
         .into_iter()
+        .zip(on_sale)
         .zip(sold)
         .zip(0..)
-        .map(|(((mut lo, mut med, mut qty), (s, hs, secs)), hour)| {
-            let rate = |units: u64| (secs > 0).then(|| units as f64 * HOUR as f64 / secs as f64);
+        .map(|((((mut lo, mut med), mut qty), (s, hs, secs)), hour)| {
+            let rate = |units: f64| (secs > 0).then(|| units * HOUR as f64 / secs as f64);
             qty.sort_unstable();
             Hour {
                 hour,
@@ -738,8 +785,24 @@ mod tests {
     }
 
     #[test]
+    fn zones_name_their_season() {
+        let at = |y, m, d| days_from_civil(y, m, d) * DAY + 12 * HOUR;
+        let winter = at(2026, 1, 15);
+        let summer = at(2026, 7, 15);
+        // Early April: summer on both sides, though half a year before was too.
+        let april = at(2026, 4, 5);
+        assert_eq!(Zone::Cet.abbrev(winter), "CET");
+        assert_eq!(Zone::Cet.abbrev(summer), "CEST");
+        assert_eq!(Zone::Cet.abbrev(april), "CEST");
+        assert_eq!(Zone::Eastern.abbrev(winter), "EST");
+        assert_eq!(Zone::Pacific.abbrev(april), "PDT");
+        assert_eq!(Zone::Utc.abbrev(summer), "UTC");
+    }
+
+    #[test]
     fn zones_parse_and_default_to_realm_time() {
         assert_eq!(Zone::parse(None, Region::Eu), Zone::Cet);
+        assert_eq!(Zone::realm(Region::Tw), Zone::Utc);
         assert_eq!(Zone::parse(Some("x"), Region::Us), Zone::Eastern);
         for z in Zone::ALL {
             assert_eq!(Zone::parse(Some(z.slug()), Region::Eu), z);
@@ -775,7 +838,7 @@ mod tests {
 
     #[test]
     fn a_daily_dip_shows_in_its_hour_and_not_elsewhere() {
-        let p = profile(&cheap_at_four(), &[], Zone::Cet).unwrap();
+        let p = profile(&cheap_at_four(), &[], Zone::Cet, i64::MIN).unwrap();
         let four = p.hours[4].lowest.unwrap();
         assert!((four.mid + 20.0).abs() < 1e-9, "{four:?}");
         // The ends of the week can't be measured: they lack 9 hours on one side. Monday's
@@ -795,8 +858,21 @@ mod tests {
         assert_eq!(fours.len(), 6);
         assert!(fours.iter().all(|c| c.pct < -19.0));
         // In Eastern the same dip is at 22:00.
-        let et = profile(&cheap_at_four(), &[], Zone::Eastern).unwrap();
+        let et = profile(&cheap_at_four(), &[], Zone::Eastern, i64::MIN).unwrap();
         assert!((et.hours[22].lowest.unwrap().mid + 20.0).abs() < 1e-9);
+
+        // Two snapshots in an hour still make one day.
+        let mut twice = cheap_at_four();
+        twice.extend((0..7).map(|d| point(MONDAY + d * DAY + 3 * HOUR + 2_400, 80)));
+        let p = profile(&twice, &[], Zone::Cet, i64::MIN).unwrap();
+        assert_eq!(p.hours[4].lowest.unwrap().n, 6);
+        assert_eq!(p.cells.iter().filter(|c| c.hour == 4).count(), 6);
+
+        // From Tuesday on, Monday isn't shown but still measures Tuesday's first hours.
+        let p = profile(&cheap_at_four(), &[], Zone::Cet, MONDAY + DAY).unwrap();
+        assert_eq!(p.days.len(), 6);
+        assert_eq!(p.hours[1].lowest.unwrap().n, 6);
+        assert_eq!(p.hours[10].lowest.unwrap().n, 6);
     }
 
     #[test]
@@ -806,7 +882,7 @@ mod tests {
         let points: Vec<Point> = (0..7 * 24)
             .map(|i| point(MONDAY + i * HOUR, 1_000 - u64::try_from(i).unwrap()))
             .collect();
-        let p = profile(&points, &[], Zone::Utc).unwrap();
+        let p = profile(&points, &[], Zone::Utc, i64::MIN).unwrap();
         for h in &p.hours {
             let s = h.lowest.unwrap();
             assert!(s.mid.abs() < 0.2, "{h:?}");
@@ -814,9 +890,9 @@ mod tests {
     }
 
     #[test]
-    fn sales_count_in_the_hour_they_happened_as_a_rate() {
-        // Compared at 05:10 UTC over the hour before (its middle 04:40) and at 06:10 over two
-        // hours (its middle 05:10); and once at 05:50 over 40 minutes.
+    fn sales_count_in_the_hours_they_cover_as_a_rate() {
+        // Compared at 05:00 UTC over the hour before, and at 06:30 over the two hours before:
+        // that one's sales are shared among 04:00 (half an hour), 05:00 and 06:00 (half).
         let c = |at, seconds, sold, house_sold| Compared {
             at: MONDAY + at,
             seconds,
@@ -824,18 +900,21 @@ mod tests {
             house_sold,
         };
         let compared = [
-            c(5 * HOUR + 600, HOUR, 6, 600),
-            c(6 * HOUR + 600, 2 * HOUR, 4, 400),
-            c(5 * HOUR + 3_000, 2_400, 2, 100),
+            c(5 * HOUR, HOUR, 6, 600),
+            c(6 * HOUR + 1_800, 2 * HOUR, 8, 800),
         ];
-        let p = profile(&[], &compared, Zone::Utc).unwrap();
-        assert_eq!(p.hours[4].sold, Some(6.0));
-        assert_eq!(p.hours[4].house_sold, Some(600.0));
-        // 4 + 2 units over 2h40m: 2.25 an hour.
-        assert_eq!(p.hours[5].sold, Some(2.25));
+        let p = profile(&[], &compared, Zone::Utc, i64::MIN).unwrap();
+        // 6 + 2 units over an hour and a half.
+        assert!((p.hours[4].sold.unwrap() - 16.0 / 3.0).abs() < 1e-9);
+        assert_eq!(p.hours[5].sold, Some(4.0));
+        assert_eq!(p.hours[5].house_sold, Some(400.0));
+        assert_eq!(p.hours[6].sold, Some(4.0));
         assert_eq!(p.hours[3].sold, None);
         assert!(p.cells.is_empty() && p.days.is_empty());
-        assert_eq!(profile(&[], &[], Zone::Utc), None);
+        // Compared before `since`: left out.
+        let p = profile(&[], &compared, Zone::Utc, MONDAY + 5 * HOUR + 1).unwrap();
+        assert_eq!(p.hours[4].sold, Some(4.0));
+        assert_eq!(profile(&[], &[], Zone::Utc, i64::MIN), None);
     }
 
     #[test]
@@ -849,7 +928,7 @@ mod tests {
                 house_sold: 30,
             });
         }
-        let p = profile(&cheap_at_four(), &compared, Zone::Cet).unwrap();
+        let p = profile(&cheap_at_four(), &compared, Zone::Cet, i64::MIN).unwrap();
         let size = Size {
             plot_w: 240.0,
             price_h: 100.0,
@@ -923,7 +1002,7 @@ mod tests {
                 .enumerate()
                 .map(|(i, &(_, q))| Compared { at: start + i64::try_from(i).unwrap() * 3_500, seconds: 3_500, sold: q, house_sold: q * 7 })
                 .collect();
-            let p = profile(&points, &compared, zone).unwrap();
+            let p = profile(&points, &compared, zone, i64::MIN).unwrap();
             prop_assert_eq!(p.hours.len(), 24);
             for h in &p.hours {
                 if let Some(s) = h.lowest {

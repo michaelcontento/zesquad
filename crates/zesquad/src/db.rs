@@ -1925,14 +1925,16 @@ pub async fn store_auctions_with(
         .await?;
         let sales = turnover.and_then(|t| t.sales);
         sqlx::query(
-            "INSERT OR REPLACE INTO auction_snapshot_times (region, house, at, items, compared)
-             VALUES (?, ?, ?, ?, ?)",
+            "INSERT OR REPLACE INTO auction_snapshot_times
+             (region, house, at, items, compared, sold)
+             VALUES (?, ?, ?, ?, ?, ?)",
         )
         .bind(region.as_str())
         .bind(house)
         .bind(at)
         .bind(i64::try_from(snapshot.items.len()).unwrap_or(i64::MAX))
         .bind(sales.map(|s| s.seconds))
+        .bind(sales.map(|s| int(s.items.iter().map(|i| i.sold).sum())))
         .execute(&mut *tx)
         .await?;
         for s in sales.map_or(&[][..], |s| &s.items) {
@@ -2751,12 +2753,8 @@ pub async fn item_hours(
     .bind(since)
     .fetch_all(db)
     .await?;
-    // The house's sales summed per snapshot: a range of the primary key each, a few
-    // thousand rows.
-    let compared: Vec<(i64, i64, Option<i64>, i64)> = sqlx::query_as(
-        "SELECT t.at, t.compared, x.sold,
-                (SELECT COALESCE(SUM(a.sold), 0) FROM auction_sales a
-                 WHERE a.region = t.region AND a.house = t.house AND a.at = t.at)
+    let compared: Vec<(i64, i64, Option<i64>, Option<i64>)> = sqlx::query_as(
+        "SELECT t.at, t.compared, x.sold, t.sold
          FROM auction_snapshot_times t
          LEFT JOIN auction_sales x
            ON x.region = t.region AND x.house = t.house AND x.at = t.at AND x.item = ?1
@@ -2785,7 +2783,7 @@ pub async fn item_hours(
                 at,
                 seconds,
                 sold: sold.map_or(0, uint),
-                house_sold: uint(house_sold),
+                house_sold: house_sold.map_or(0, uint),
             })
             .collect(),
     ))

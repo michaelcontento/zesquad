@@ -67,8 +67,9 @@ only one, as Battle.net makes about one dump an hour.
 Both prices are shown, but the line with the band, and the heatmap, use the **lowest listing**:
 
 - It is what a buyer pays.
-- It reacts. Auctions last 12 to 48 hours, so the median of what is on sale is an average over
-  a day or two of postings. It moves slowly and smooths most within-day movement away. The
+- It reacts. Auctions stay up for hours (the dumps' `time_left` runs past 12 hours, see
+  `battlenet-api.md`), so the median of what is on sale is an average over many hours of
+  postings. It moves slowly and smooths most within-day movement away. The
   lowest listing moves as soon as someone undercuts, relists or buys the cheapest stack.
 
 The median is still drawn (dashed) as the typical asking price. When the two disagree, it is
@@ -78,16 +79,20 @@ usually the lowest listing moving and the rest of what's on sale staying put.
 
 Battle.net doesn't say what sold. `zesquad_core::sales` estimates it by comparing each dump with
 the one before (see *Sales* in `design.md`). Each compared snapshot covers
-`auction_snapshot_times.compared` seconds before it, normally about an hour. Its sales count in
-the hour of **that stretch's middle**, not of the snapshot, so sales found at 05:10 over the hour
-before count at 04:00.
+`auction_snapshot_times.compared` seconds before it, normally about an hour. Dumps arrive at no
+fixed minute (between about :20 and :35 past), so a stretch usually spans two clock hours. Its
+sales are **shared among the hours it covers**, by how much of the stretch falls in each:
+sales found at 05:25 over the hour before count two thirds at 04:00 and one third at 05:00.
+Putting a whole stretch in one hour (its middle's, say) would move a peak back and forth across
+the hour boundary with the minute the dump happened to arrive.
 
 Rates are units divided by time compared, per hour, so an hour that was compared on four days
 isn't read against one compared on six. Hours never compared have no bar, which is different
 from a bar of 0.
 
-The house line is the same sum over every item, from `auction_sales` (a key range per
-snapshot, about 30 ms for a week in a big house). It is there because one item's sales are thin.
+The house line is the same over every item: the house's units sold are summed once, when a
+snapshot's sales are stored (`auction_snapshot_times.sold`), as they are the same for every
+item's page. It is there because one item's sales are thin.
 Many items sell a handful a day, while the whole house shows plainly when people are trading.
 Usually the house line answers "is there trade volume at this hour?" and the item's bars only
 say whether this item follows it.
@@ -110,7 +115,11 @@ Snapshots are stored in UTC. The hours are read on a picked clock (`?tz=`):
   March to the first Sunday of November. It is computed rather than loaded from a time zone
   database, so the crate adds no dependency. The six zones are all the page offers.
 - A day crossing a change of clock has 23 or 25 hours. Each snapshot simply lands in the
-  local hour it was taken in.
+  local hour it was taken in, and an hour of a day counts once in the hour's spread however
+  many snapshots it had (two, when the clock goes back).
+- Times are labelled with the abbreviation in use: CEST and EDT in summer, CET and EST in
+  winter, so a reader can convert them. The picker's labels (CET, ET) stay the same all year.
+- Taiwan isn't followed and none of the zones is its own, so a Taiwan house would read in UTC.
 - The picked clock stays in the page's links (region, house and resolution) unless it is the
   house's realm time. The links' URLs stay as they were for everyone who doesn't pick one.
 
