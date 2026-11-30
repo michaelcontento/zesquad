@@ -2,6 +2,18 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.11.30
+
+### Features
+
+- **web**: Show an item's price and sales by hour of the day ([f90342e](https://github.com/tinnet/zesquad/commit/f90342e2079031403e501b8558ebc8a6a7f4915d))
+- Keep two weeks of hourly auction snapshots ([fa89f0a](https://github.com/tinnet/zesquad/commit/fa89f0a4c106b71409bc065fa9ea8214d242e763))
+- **web**: Read an item's hours of the day on the visitor's own clock ([8ecbce6](https://github.com/tinnet/zesquad/commit/8ecbce6e1047225998ebd4f2b7065ad88c0643bb))
+
+### Fixes
+
+- **web**: Read an item's hours of the day more accurately ([70537a1](https://github.com/tinnet/zesquad/commit/70537a1813e2f249ffa38ddb0a0f5048b7035beb))
+
 ## 2026.11.29.4
 
 ### Fixes
