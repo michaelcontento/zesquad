@@ -15,6 +15,7 @@ pub mod login;
 pub mod ranking;
 mod s3;
 mod sync;
+pub mod telemetry;
 pub mod version;
 mod web;
 
@@ -44,12 +45,21 @@ fn request_span(request: &Request<Body>) -> tracing::Span {
         .extensions()
         .get::<MatchedPath>()
         .map_or("-", MatchedPath::as_str);
-    tracing::info_span!("request", method = %request.method(), route)
+    let method = request.method();
+    tracing::info_span!(
+        "request",
+        otel.name = format!("{method} {route}"),
+        otel.kind = "server",
+        http.request.method = %method,
+        http.route = route,
+        http.response.status_code = tracing::field::Empty,
+    )
 }
 
 /// Logs each response with how long it took, as a warning when slow.
-fn log_response<B>(response: &Response<B>, latency: Duration, _: &tracing::Span) {
+fn log_response<B>(response: &Response<B>, latency: Duration, span: &tracing::Span) {
     let status = response.status().as_u16();
+    span.record("http.response.status_code", status);
     let ms = u64::try_from(latency.as_millis()).unwrap_or(u64::MAX);
     if latency >= SLOW_RESPONSE {
         tracing::warn!(status, ms, "slow response");

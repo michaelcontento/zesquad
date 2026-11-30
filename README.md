@@ -68,6 +68,8 @@ working directory is read too):
 | `ZESQUAD_ARCHIVE_S3_SECRET_ACCESS_KEY` |           | the bucket's secret access key                  |
 | `ZESQUAD_LOG_JSON`           | `false`             | log JSON lines instead of text                  |
 | `RUST_LOG`                    | `info`              | log level, e.g. `zesquad=debug`                |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` |                     | send traces (each request by route, with slow queries in it) over OTLP/HTTP to a collector such as Honeycomb (`https://api.honeycomb.io`, or `https://api.eu1.honeycomb.io`); off when unset |
+| `OTEL_EXPORTER_OTLP_HEADERS`  |                     | headers for it, e.g. `x-honeycomb-team=<ingest key>`; the other standard `OTEL_*` variables apply too |
 
 Back up the database file (or the `/data` volume). `/healthz` answers 200 while the database is
 reachable; the image's health check uses `zesquad healthcheck`.

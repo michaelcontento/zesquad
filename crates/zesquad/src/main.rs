@@ -4,6 +4,9 @@ use std::time::Duration;
 
 use clap::Parser as _;
 use tracing_subscriber::EnvFilter;
+use tracing_subscriber::Layer as _;
+use tracing_subscriber::layer::SubscriberExt as _;
+use tracing_subscriber::util::SubscriberInitExt as _;
 use zesquad::cli::{BnetArgs, Cli, Command, ServeArgs};
 use zesquad::{Settings, armory};
 
@@ -35,12 +38,28 @@ async fn main() -> ExitCode {
 
 async fn serve(args: ServeArgs) -> anyhow::Result<()> {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-    let logs = tracing_subscriber::fmt().with_env_filter(filter);
-    if args.log_json {
-        logs.json().init();
+    let logs = if args.log_json {
+        tracing_subscriber::fmt::layer().json().boxed()
     } else {
-        logs.init();
+        tracing_subscriber::fmt::layer().boxed()
+    };
+    let exporter = zesquad::telemetry::Exporter::from_env()?;
+    tracing_subscriber::registry()
+        .with(filter)
+        .with(logs)
+        .with(exporter.as_ref().map(zesquad::telemetry::Exporter::layer))
+        .init();
+    if exporter.is_some() {
+        tracing::info!("exporting traces over OTLP");
     }
+    let served = run(args).await;
+    if let Some(exporter) = exporter {
+        exporter.shutdown();
+    }
+    served
+}
+
+async fn run(args: ServeArgs) -> anyhow::Result<()> {
     let settings = Settings {
         listen: args.listen,
         database: args.database.clone(),
