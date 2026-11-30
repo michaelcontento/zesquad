@@ -2,6 +2,12 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.11.30.3
+
+### Performance
+
+- Log slow queries, slow responses and auction re-ranks ([2abea5e](https://github.com/tinnet/zesquad/commit/2abea5e9a16aed4252500d1cdd55e7cd878953de))
+
 ## 2026.11.30.2
 
 ### Features
