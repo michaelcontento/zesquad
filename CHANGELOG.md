@@ -2,6 +2,12 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.11.30.4
+
+### Features
+
+- Send traces to honeycomb or another opentelemetry collector ([dbc601a](https://github.com/tinnet/zesquad/commit/dbc601a70510dc9be5a9b0d455754f28d7643a78))
+
 ## 2026.11.30.3
 
 ### Performance
