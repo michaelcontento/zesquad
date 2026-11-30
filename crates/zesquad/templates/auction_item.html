@@ -87,6 +87,73 @@
   {%- endif %}
 </section>
 
+<section class="panel hours">
+  <h2>Time of day</h2>
+  {%- if let Some(hc) = hours %}
+  {%- if let Some(b) = hc.band %}
+  <svg class="hours-chart" viewBox="0 0 {{ hc.width }} {{ hc.height }}" role="img"
+    aria-label="{{ name }}: how far the lowest listing and the median were from the 24 hours around them at each hour of the day, in {{ zone }}, with units sold an hour under it">
+    <g class="grid">
+      {%- for t in b.levels %}
+      <line x1="0" x2="{{ hc.size.plot_w }}" y1="{{ t.pos }}" y2="{{ t.pos }}"/>
+      <text x="{{ hc.label_x }}" y="{{ t.pos }}" dy="4">{{ t.label }}</text>
+      {%- endfor %}
+      <line class="zero" x1="0" x2="{{ hc.size.plot_w }}" y1="{{ b.zero }}" y2="{{ b.zero }}"/>
+      <line x1="0" x2="{{ hc.size.plot_w }}" y1="{{ hc.size.bottom() }}" y2="{{ hc.size.bottom() }}"/>
+      {%- for t in b.hours %}
+      <text x="{{ t.pos }}" y="{{ hc.size.bottom() }}" dy="16" text-anchor="middle">{{ t.label }}</text>
+      {%- endfor %}
+      {%- if b.most_sold > 0.0 %}
+      <text x="{{ hc.label_x }}" y="{{ hc.size.sold_top() }}" dy="9">{{ "{:.1}"|format(b.most_sold) }} sold/h</text>
+      {%- endif %}
+      {%- if b.most_house > 0.0 %}
+      <text class="house" x="{{ hc.label_x }}" y="{{ hc.size.sold_top() }}" dy="22">house {{ "{:.0}"|format(b.most_house) }}/h</text>
+      {%- endif %}
+    </g>
+    <path class="band" d="{{ b.band }}"/>
+    <path class="median" d="{{ b.median }}"/>
+    <path class="line" d="{{ b.line }}"/>
+    {%- for (s, tip) in b.slots.iter().zip(hc.tips.iter()) %}
+    <g class="hour">
+      <title>{{ tip }}</title>
+      <rect class="slot" x="{{ s.x }}" y="0" width="{{ s.w }}" height="{{ hc.size.bottom() }}"/>
+      {%- if s.bar_h > 0.0 %}
+      <rect class="vol" x="{{ s.bar_x }}" y="{{ s.bar_y }}" width="{{ s.bar_w }}" height="{{ s.bar_h }}"/>
+      {%- endif %}
+    </g>
+    {%- endfor %}
+    <path class="house" d="{{ b.house }}"/>
+  </svg>
+  <p class="hint">Each hour of the day in {{ zone }}, over the snapshots kept (about a week). Every snapshot is measured against the median of the 24 hours around it, so a price drifting over the week doesn't read as a time of day. The line is the lowest listing's typical distance from that, across the days, and the band its middle half: where the band clears 0%, that hour is reliably cheaper or dearer. The dashed line is the median listing's. Under it, units of this item sold an hour (estimated, see the candles), and the whole house's as a line on its own scale, for when people trade at all. Hover an hour for its figures.</p>
+  {%- endif %}
+  {%- if let Some(h) = hc.heat %}
+  <svg class="heatmap" viewBox="0 0 {{ hc.heat_width }} {{ hc.heat_height }}" role="img"
+    aria-label="{{ name }}: the lowest listing against the 24 hours around it, a row a day and a column an hour, in {{ zone }}">
+    <g class="grid">
+      {%- for t in h.rows %}
+      <text x="{{ hc.heat_left - 6.0 }}" y="{{ t.pos }}" dy="4" text-anchor="end">{{ t.label }}</text>
+      {%- endfor %}
+      {%- for t in h.hours %}
+      <text x="{{ hc.heat_left + t.pos }}" y="{{ h.height }}" dy="16" text-anchor="middle">{{ t.label }}</text>
+      {%- endfor %}
+    </g>
+    <g transform="translate({{ hc.heat_left }} 0)">
+      {%- for (c, tip) in h.cells.iter().zip(hc.heat_tips.iter()) %}
+      <g class="cell {{ c.class }}">
+        <title>{{ tip }}</title>
+        <rect class="base" x="{{ c.x }}" y="{{ c.y }}" width="{{ h.cell_w }}" height="{{ h.cell_h }}"/>
+        <rect class="tint" x="{{ c.x }}" y="{{ c.y }}" width="{{ h.cell_w }}" height="{{ h.cell_h }}" fill-opacity="{{ c.strength }}"/>
+      </g>
+      {%- endfor %}
+    </g>
+  </svg>
+  <p class="hint">The lowest listing at each hour of each day against the 24 hours around it: <span class="swatch cheap"></span> cheaper, <span class="swatch dear"></span> dearer, full colour at {{ hc.heat_scale }} or more. A pattern that holds shows as a column; one odd day as a single row. Blank cells weren't on sale, weren't collected, or are within nine hours of the first or last snapshot kept.</p>
+  {%- endif %}
+  {%- else %}
+  <p class="empty">Not enough snapshots of this item in this house yet to read the time of day.</p>
+  {%- endif %}
+</section>
+
 <h2 class="section">In every house now</h2>
 <div class="table-wrap">
 <table class="data houses-now">

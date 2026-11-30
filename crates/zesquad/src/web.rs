@@ -29,6 +29,7 @@ use zesquad_core::roster::{self as order, Sort};
 use zesquad_core::sales;
 use zesquad_core::sparkline::{Sparkline, sparkline};
 use zesquad_core::tags::{self, CharacterTag, Colour};
+use zesquad_core::time_of_day::{self, Zone};
 use zesquad_core::{CharacterName, Region, SquadName, Tag, parse_tags};
 
 use crate::db;
@@ -2499,6 +2500,10 @@ struct ItemPage {
     chart: Option<ItemChart>,
     /// What the chart covers, for people.
     span: String,
+    /// Its hours of the day over the snapshots kept.
+    hours: Option<HoursChart>,
+    /// The clock those hours are read on, in full.
+    zone: &'static str,
     /// The item now in every house followed.
     houses: Vec<HouseNow>,
 }
@@ -2537,6 +2542,27 @@ struct ItemChart {
     tips: Vec<String>,
 }
 
+/// An item's hours of the day laid out: the band chart and the heatmap, with their
+/// tooltips.
+struct HoursChart {
+    band: Option<time_of_day::BandChart>,
+    size: time_of_day::Size,
+    width: f64,
+    height: f64,
+    label_x: f64,
+    /// Each hour's tooltip, midnight first.
+    tips: Vec<String>,
+    heat: Option<time_of_day::Heatmap>,
+    /// Room left of the heatmap for the days.
+    heat_left: f64,
+    heat_width: f64,
+    heat_height: f64,
+    /// Each cell's tooltip, in the cells' order.
+    heat_tips: Vec<String>,
+    /// The heatmap's scale, both ways: `±10%`.
+    heat_scale: String,
+}
+
 struct HouseNow {
     region: &'static str,
     label: String,
@@ -2552,6 +2578,7 @@ struct ItemQuery {
     region: Option<String>,
     house: Option<u32>,
     res: Option<String>,
+    tz: Option<String>,
 }
 
 const CHART_SIZE: candles::Size = candles::Size {
@@ -2565,14 +2592,35 @@ const CHART_SIZE: candles::Size = candles::Size {
 const CHART_LABELS_W: f64 = 76.0;
 const CHART_LABELS_H: f64 = 22.0;
 
-/// The item page's link for a house and resolution.
-fn item_href(item: u32, house: auctions::House, res: candles::Resolution) -> String {
-    format!(
+const HOURS_SIZE: time_of_day::Size = time_of_day::Size {
+    plot_w: 720.0,
+    price_h: 200.0,
+    gap: 20.0,
+    sold_h: 64.0,
+};
+/// A heatmap row's height, and the room left of it for the days.
+const HEAT_ROW_H: f64 = 20.0;
+const HEAT_LABELS_W: f64 = 76.0;
+
+/// The item page's link for a house and resolution, and the clock its hours are read on when
+/// one was picked other than realm time.
+fn item_href(
+    item: u32,
+    house: auctions::House,
+    res: candles::Resolution,
+    zone: Option<Zone>,
+) -> String {
+    let mut href = format!(
         "/auctions/items/{item}?region={}&house={}&res={}",
         house.region.as_str(),
         house.id,
         res.slug()
-    )
+    );
+    if let Some(z) = zone {
+        href.push_str("&tz=");
+        href.push_str(z.slug());
+    }
+    href
 }
 
 async fn item_page(
@@ -2612,6 +2660,9 @@ async fn item_page(
         .iter()
         .find(|(h, _)| *h == house)
         .and_then(|(_, p)| *p);
+    let zone = Zone::parse(query.tz.as_deref(), house.region);
+    // Kept in links only when it isn't the house's realm time.
+    let picked = (zone != Zone::realm(house.region)).then_some(zone);
 
     let since = res.start(now - res.span());
     let history = db::item_history(&state.db, house.region, house.id, id, since).await?;
@@ -2624,6 +2675,15 @@ async fn item_page(
         now - PRICE_DAYS * auctions::DAY,
     )
     .await?;
+    let (points, compared) = db::item_hours(
+        &state.db,
+        house.region,
+        house.id,
+        id,
+        now - PRICE_DAYS * auctions::DAY,
+    )
+    .await?;
+    let hours = time_of_day::profile(&points, &compared, zone).and_then(|p| hours_chart(&p, zone));
 
     Ok(ItemPage {
         nav,
@@ -2640,7 +2700,7 @@ async fn item_page(
             .map(Money::from_copper),
         wowhead: format!("{}{id}", zesquad_core::armory::WOWHEAD_ITEM),
         place: format!("{} · {}", house.region.name(), house.label()),
-        filters: item_filters(id, house, res),
+        filters: item_filters(id, house, res, picked),
         stats: item_stats(current, &history.readings, &sold, id),
         chart: item_chart(&candles, res),
         span: match res {
@@ -2648,13 +2708,15 @@ async fn item_page(
             Resolution::Day => "the last 90 days, a candle a day".to_owned(),
             Resolution::Week => "the last two years, a candle a week".to_owned(),
         },
+        hours,
+        zone: zone.name(),
         houses: houses
             .into_iter()
             .map(|(h, now)| HouseNow {
                 region: h.region.name(),
                 label: h.label(),
                 faction: h.faction.slug(),
-                href: item_href(id, h, res),
+                href: item_href(id, h, res, picked),
                 on: h == house,
                 now: now.map(|p| {
                     (
@@ -2668,7 +2730,12 @@ async fn item_page(
     })
 }
 
-fn item_filters(id: u32, house: auctions::House, res: candles::Resolution) -> Vec<ItemFilter> {
+fn item_filters(
+    id: u32,
+    house: auctions::House,
+    res: candles::Resolution,
+    zone: Option<Zone>,
+) -> Vec<ItemFilter> {
     let in_region = |region: Region| {
         auctions::followed()
             .find(|h| h.region == region && h.id == house.id)
@@ -2681,7 +2748,7 @@ fn item_filters(id: u32, house: auctions::House, res: candles::Resolution) -> Ve
                 .iter()
                 .map(|&r| ItemChoice {
                     label: r.name().to_owned(),
-                    href: item_href(id, in_region(r), res),
+                    href: item_href(id, in_region(r), res, zone),
                     on: r == house.region,
                 })
                 .collect(),
@@ -2692,7 +2759,7 @@ fn item_filters(id: u32, house: auctions::House, res: candles::Resolution) -> Ve
                 .filter(|h| h.region == house.region)
                 .map(|h| ItemChoice {
                     label: h.label(),
-                    href: item_href(id, h, res),
+                    href: item_href(id, h, res, zone),
                     on: h == house,
                 })
                 .collect(),
@@ -2703,8 +2770,24 @@ fn item_filters(id: u32, house: auctions::House, res: candles::Resolution) -> Ve
                 .iter()
                 .map(|&r| ItemChoice {
                     label: r.label().to_owned(),
-                    href: item_href(id, house, r),
+                    href: item_href(id, house, r, zone),
                     on: r == res,
+                })
+                .collect(),
+        },
+        ItemFilter {
+            label: "Hours in",
+            choices: Zone::ALL
+                .iter()
+                .map(|&z| ItemChoice {
+                    label: z.label().to_owned(),
+                    href: item_href(
+                        id,
+                        house,
+                        res,
+                        (z != Zone::realm(house.region)).then_some(z),
+                    ),
+                    on: zone.map_or(z == Zone::realm(house.region), |picked| picked == z),
                 })
                 .collect(),
         },
@@ -2813,6 +2896,81 @@ fn item_chart(candles: &[candles::Candle], res: candles::Resolution) -> Option<I
         height: CHART_SIZE.bottom() + CHART_LABELS_H,
         label_x: CHART_SIZE.plot_w + 6.0,
         tips,
+    })
+}
+
+/// The hours of the day laid out, with each hour's and each cell's tooltip.
+fn hours_chart(p: &time_of_day::Profile, zone: Zone) -> Option<HoursChart> {
+    use time_of_day::percent;
+    let band = time_of_day::band_chart(p, HOURS_SIZE);
+    let heat = time_of_day::heatmap(p, HOURS_SIZE.plot_w, HEAT_ROW_H);
+    if band.is_none() && heat.is_none() {
+        return None;
+    }
+    let spread = |s: Option<time_of_day::Spread>| {
+        s.map_or_else(
+            || "too few days".to_owned(),
+            |s| {
+                format!(
+                    "{} (middle half {} to {}, {} days)",
+                    percent(s.mid),
+                    percent(s.low),
+                    percent(s.high),
+                    s.n
+                )
+            },
+        )
+    };
+    let rate = |r: Option<f64>, digits: usize| {
+        r.map_or_else(|| "–".to_owned(), |r| format!("{r:.digits$}"))
+    };
+    let tips = p
+        .hours
+        .iter()
+        .map(|h| {
+            format!(
+                "{:02}:00–{:02}:59 {}\nlowest listing {}\nmedian {}\n{} on sale · {} sold an hour · house {} an hour",
+                h.hour,
+                h.hour,
+                zone.label(),
+                spread(h.lowest),
+                spread(h.median),
+                h.on_sale.map_or_else(|| "–".to_owned(), |n| n.to_string()),
+                rate(h.sold, 1),
+                rate(h.house_sold, 0),
+            )
+        })
+        .collect();
+    let heat_tips = heat.as_ref().map_or_else(Vec::new, |h| {
+        h.cells
+            .iter()
+            .map(|c| {
+                format!(
+                    "{} {:02}:00 {}\nlowest listing {}, {} against the 24 hours around it",
+                    auctions::day_label(c.cell.day),
+                    c.cell.hour,
+                    zone.label(),
+                    auctions::money(c.cell.lowest),
+                    percent(c.cell.pct),
+                )
+            })
+            .collect()
+    });
+    Some(HoursChart {
+        size: HOURS_SIZE,
+        width: HOURS_SIZE.plot_w + CHART_LABELS_W,
+        height: HOURS_SIZE.bottom() + CHART_LABELS_H,
+        label_x: HOURS_SIZE.plot_w + 6.0,
+        tips,
+        heat_left: HEAT_LABELS_W,
+        heat_width: HEAT_LABELS_W + HOURS_SIZE.plot_w,
+        heat_height: heat.as_ref().map_or(0.0, |h| h.height) + CHART_LABELS_H,
+        heat_scale: heat
+            .as_ref()
+            .map_or_else(String::new, |h| percent(h.scale).replace('+', "±")),
+        heat_tips,
+        band,
+        heat,
     })
 }
 

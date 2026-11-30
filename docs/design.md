@@ -243,6 +243,11 @@ overview's filters.
   collecting are left out, like a trading chart), the price levels round numbers just outside
   the range, a dashed line at the last close. Each candle's figures are its `<title>`, so
   hovering shows them without script.
+- Time of day (`zesquad_core::time_of_day`, `db::item_hours`): the week's snapshots by hour of
+  the day on a picked clock (`?tz=`, realm time by default). Each snapshot is measured against
+  the median of the 24 hours around it. A band chart shows each hour's spread across the days,
+  with units sold an hour (the item's and the whole house's) under it, and a heatmap has a row
+  a day. The reasoning is in [`time-of-day.md`](time-of-day.md).
 - Under it, the item now in every followed house, each linking to its chart.
 
 ### Sales

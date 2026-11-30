@@ -2719,6 +2719,78 @@ pub async fn item_history(
     Ok(history)
 }
 
+/// One item's snapshots in a house since `since`, and every compared snapshot with the
+/// item's and the whole house's units sold, for its hours of the day
+/// ([`zesquad_core::time_of_day`]). Only snapshots: condensed days have no hours.
+///
+/// # Errors
+///
+/// On database errors.
+pub async fn item_hours(
+    db: &SqlitePool,
+    region: Region,
+    house: u32,
+    item: u32,
+    since: i64,
+) -> anyhow::Result<(
+    Vec<zesquad_core::time_of_day::Point>,
+    Vec<zesquad_core::time_of_day::Compared>,
+)> {
+    use zesquad_core::time_of_day::{Compared, Point};
+    let points: Vec<(i64, i64, i64, i64)> = sqlx::query_as(
+        "SELECT t.at, s.min_price, s.median_price, s.quantity
+         FROM auction_snapshot_times t
+         JOIN auction_snapshots s
+           ON s.region = t.region AND s.house = t.house AND s.at = t.at AND s.item = ?1
+         WHERE t.region = ?2 AND t.house = ?3 AND t.at >= ?4
+         ORDER BY t.at",
+    )
+    .bind(item)
+    .bind(region.as_str())
+    .bind(house)
+    .bind(since)
+    .fetch_all(db)
+    .await?;
+    // The house's sales summed per snapshot: a range of the primary key each, a few
+    // thousand rows.
+    let compared: Vec<(i64, i64, Option<i64>, i64)> = sqlx::query_as(
+        "SELECT t.at, t.compared, x.sold,
+                (SELECT COALESCE(SUM(a.sold), 0) FROM auction_sales a
+                 WHERE a.region = t.region AND a.house = t.house AND a.at = t.at)
+         FROM auction_snapshot_times t
+         LEFT JOIN auction_sales x
+           ON x.region = t.region AND x.house = t.house AND x.at = t.at AND x.item = ?1
+         WHERE t.region = ?2 AND t.house = ?3 AND t.at >= ?4 AND t.compared IS NOT NULL
+         ORDER BY t.at",
+    )
+    .bind(item)
+    .bind(region.as_str())
+    .bind(house)
+    .bind(since)
+    .fetch_all(db)
+    .await?;
+    Ok((
+        points
+            .into_iter()
+            .map(|(at, lowest, median, quantity)| Point {
+                at,
+                lowest: uint(lowest),
+                median: uint(median),
+                quantity: uint(quantity),
+            })
+            .collect(),
+        compared
+            .into_iter()
+            .map(|(at, seconds, sold, house_sold)| Compared {
+                at,
+                seconds,
+                sold: sold.map_or(0, uint),
+                house_sold: uint(house_sold),
+            })
+            .collect(),
+    ))
+}
+
 /// `item`'s prices in a house's latest snapshot, and when that was; `None` when it isn't on
 /// sale there now (or nothing was collected).
 ///
