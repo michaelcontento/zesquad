@@ -6,6 +6,16 @@ What changed in each zesquad release. Versions are dates (CalVer).
 
 ### Features
 
+- **web**: Suggest fast, typical and patient prices to list an item at ([8eac2d8](https://github.com/tinnet/zesquad/commit/8eac2d8fb4d93c909982f6fa5b37aae002ce7111))
+
+### Fixes
+
+- Stop counting cancelled commodity auctions as sales ([7af0e8a](https://github.com/tinnet/zesquad/commit/7af0e8a186336a374113587ef719ef81c831e59c))
+
+## 2026.11.30
+
+### Features
+
 - **web**: Show an item's price and sales by hour of the day ([f90342e](https://github.com/tinnet/zesquad/commit/f90342e2079031403e501b8558ebc8a6a7f4915d))
 - Keep two weeks of hourly auction snapshots ([fa89f0a](https://github.com/tinnet/zesquad/commit/fa89f0a4c106b71409bc065fa9ea8214d242e763))
 - **web**: Read an item's hours of the day on the visitor's own clock ([8ecbce6](https://github.com/tinnet/zesquad/commit/8ecbce6e1047225998ebd4f2b7065ad88c0643bb))
