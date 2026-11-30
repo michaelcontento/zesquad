@@ -4387,12 +4387,12 @@ async fn sales_are_estimated_from_auctions_gone_by_the_next_dump() {
     );
 
     // What to list 2589 at: 12 at 10c, 5 at 11c (new), 5 at 12c and 1 at 50c are up; buyers
-    // took 8 in six hours and went no dearer than 10c, so only undercutting that is offered.
+    // took 8 in six hours and went no dearer than 10c, so only matching that is offered.
     let (_, page) = app.get("/auctions/items/2589?region=eu&house=110").await;
     let panel = &page[page.find(r#"<section class="panel selling">"#).unwrap()..];
     let panel = squash(&text_of(&panel[..panel.find("</section>").unwrap()]));
     assert!(
-        panel.contains("Fast 9 c Undercuts the cheapest listing, 10c."),
+        panel.contains("Fast 10 c Matches the cheapest listing, 10c: first in line."),
         "{panel}"
     );
     assert!(!panel.contains("Typical"), "{panel}");
@@ -4403,7 +4403,7 @@ async fn sales_are_estimated_from_auctions_gone_by_the_next_dump() {
         ),
         "{panel}"
     );
-    // Not on sale: nothing to undercut.
+    // Not on sale: nothing to price against.
     let (_, page) = app.get("/auctions/items/11208?region=eu&house=113").await;
     assert!(page.contains("Not on sale in this house now"));
 }

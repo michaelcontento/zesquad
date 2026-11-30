@@ -52,7 +52,7 @@
     </div>
     {%- endfor %}
   </div>
-  <p class="hint">Each price undercuts a listing by a copper. Buyers take the cheapest first, so a listing sells once the units under it are bought{% if let Some(d) = sl.per_day %}: about {{ d }} a day here over the last two weeks{% endif %}. That's the best case: others list under you meanwhile. Fast waits behind up to an hour of buying, typical up to eight hours, patient up to a day, never dearer than buyers have paid in most hours.</p>
+  <p class="hint">Buyers take the cheapest first and, at one price, the newest first: matching a price puts you at its front, so there's no need to undercut by a copper. A listing sells once the units under it are bought{% if let Some(d) = sl.per_day %}: about {{ d }} a day here over the last two weeks{% endif %}. That's the best case: others list under or alongside you meanwhile, and go ahead. Fast waits behind up to an hour of buying, typical up to eight hours, patient up to a day, never dearer than buyers have paid in most hours.</p>
   <div class="table-wrap">
   <table class="data ladder">
     <caption>On sale now, cheapest first (listed {{ sl.taken }})</caption>
@@ -68,7 +68,7 @@
   </table>
   </div>
   {%- else %}
-  <p class="empty">Not on sale in this house now, so nothing to undercut.</p>
+  <p class="empty">Not on sale in this house now, so nothing to price against.</p>
   {%- endif %}
 </section>
 

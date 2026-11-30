@@ -7,8 +7,10 @@ than a scan. This explains how they're made and what they can't know.
 
 ## The model
 
-Commodities are bought by quantity, cheapest first. A listing at a price sells once every unit
-under it is bought. So two things decide how long a listing waits:
+Commodities are bought by quantity, cheapest first and, at one price, newest first (last in,
+first out: Forever's answer to undercutting by a copper; see Auction houses in
+`battlenet-api.md`). A listing that matches a price on sale goes to the front of it, and sells
+once every unit under it is bought. So two things decide how long a listing waits:
 
 - **What's ahead of it**: the units on sale under its price now. The house's latest dump has
   every auction (kept packed to estimate sales, see *Sales* in `design.md`), so the page reads
@@ -21,8 +23,9 @@ under it is bought. So two things decide how long a listing waits:
 
 ## The three prices
 
-Each price undercuts a step of the ladder by a copper, the dearest step buyers would reach
-within a time:
+Each price matches a step of the ladder, the dearest step buyers would reach within a time.
+Matching is enough: the newest listing at a price sells first, so a copper under would only
+give the copper away.
 
 | Pace | Waits behind at most | Reads as |
 |------|----------------------|----------|
@@ -34,23 +37,23 @@ within a time:
   sold (`auction_sales.high`): for a commodity, how far up the ladder buying reached that hour.
   Steps above most hours' reach (the 90th percentile over two weeks) are someone's wishful
   listing, and a target only for nobody, so they're left out. Without it a slow day's patient
-  price would undercut a 9g listing of a 1s item.
-- **Without sales known**, only the fast price: undercutting the cheapest is the one thing
-  that's sure to put a listing first in line.
+  price would match a 9g listing of a 1s item.
+- **Without sales known**, only the fast price: matching the cheapest is the one thing that's
+  sure to put a listing first in line.
 - Two paces landing on the same step show once.
 - **A vendor paying as much** is said: listing below what a vendor pays only costs the deposit.
 
 Under the prices, the ladder's cheapest steps (down to the dearest pick and a few more), with
-how long buyers take to reach each and which pick undercuts it.
+how long buyers take to reach each and which pick joins it.
 
 ## What it can't know
 
-- **Others list under you.** The wait is the best case: new cheaper listings go ahead. For
-  busy items the fast price is the safe one.
-- **The sales are estimates.** Cancelled commodity auctions are left out when a cheaper one
-  stayed up untouched (cheapest-first buying couldn't have reached them), but cancelling the
-  cheapest still looks like a sale, so busy items read somewhat high. Before 2026-11-30 every
-  cancel counted; those figures were dropped.
+- **Others list after you.** The wait is the best case: a new listing under your price, or at
+  it, goes ahead of you. For busy items the fast price is the safe one.
+- **The sales are estimates.** A cancelled commodity auction is left out when one ahead of it
+  in the buying order stayed up untouched (buying couldn't have reached it), but cancelling the
+  first in line still looks like a sale, so busy items read somewhat high. Before 2026-11-30
+  every cancel counted; those figures were dropped.
 - **Gear isn't bought cheapest first.** Buyers pick a piece, its stats and level, so the ladder
   is a guide and the waits are rough.
 - **Deposits and the house's cut aren't counted.** Their rules on Forever aren't verified.

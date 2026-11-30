@@ -2573,7 +2573,7 @@ struct LadderRow {
     below: u64,
     /// How long buyers take to get through the units under it; empty when unknown.
     wait: String,
-    /// The picks that undercut this step.
+    /// The picks that join this step, at its front.
     picks: String,
 }
 
@@ -3072,7 +3072,7 @@ fn selling(
     // Down to the dearest pick's step, and a few more for context.
     let last_pick = picks
         .iter()
-        .filter_map(|p| steps.iter().position(|s| s.price == p.price + 1))
+        .filter_map(|p| steps.iter().position(|s| s.price == p.price))
         .max()
         .unwrap_or(0);
     let shown = (last_pick + 3)
@@ -3094,7 +3094,7 @@ fn selling(
             }),
             picks: picks
                 .iter()
-                .filter(|p| p.price + 1 == s.price || (s.price == 1 && p.price == 1))
+                .filter(|p| p.price == s.price)
                 .map(|p| p.pace.label())
                 .collect::<Vec<_>>()
                 .join(", "),

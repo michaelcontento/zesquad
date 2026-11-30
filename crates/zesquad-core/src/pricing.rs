@@ -3,9 +3,10 @@
 //! as a ladder of prices) and how fast the item sells (the estimated sales of the last two
 //! weeks, see [`crate::sales`]).
 //!
-//! Buyers take the cheapest first, so a listing at a price sells once the units under it are
-//! bought. With `n` units cheaper and buyers taking `r` an hour, that's about `n / r` hours,
-//! if nobody lists under it meanwhile; people do, so these are the best case. See
+//! Buyers take the cheapest first and, at one price, the newest first. So a listing at a price
+//! that's on sale goes to the front of it, and sells once the units under it are bought. With
+//! `n` units cheaper and buyers taking `r` an hour, that's about `n / r` hours, if nobody lists
+//! under it or at its price meanwhile; people do, so these are the best case. See
 //! `docs/selling.md` for the reasoning.
 
 use crate::auctions::money;
@@ -99,9 +100,9 @@ pub struct Suggestion {
 }
 
 /// The three prices, cheapest first; fewer when two would be the same, and none with nothing
-/// on sale. Each undercuts a listing by a copper: the dearest that buyers would reach within
-/// [`Pace::hours`] of buying, never above [`Market::reach`]. Without sales known, only the
-/// fast one: undercutting the cheapest.
+/// on sale. Each matches a listing's price, which puts it at the front of that price: the
+/// dearest that buyers would reach within [`Pace::hours`] of buying, never above
+/// [`Market::reach`]. Without sales known, only the fast one: matching the cheapest.
 #[must_use]
 pub fn suggest(steps: &[Step], market: Market) -> Vec<Suggestion> {
     let Some(first) = steps.first() else {
@@ -128,10 +129,7 @@ pub fn suggest(steps: &[Step], market: Market) -> Vec<Suggestion> {
             .find(|s| s.below as f64 <= rate * pace.hours())
             .copied()
             .unwrap_or(first);
-        if out
-            .last()
-            .is_some_and(|s| s.price == target.price.saturating_sub(1).max(1))
-        {
+        if out.last().is_some_and(|s| s.price == target.price) {
             continue;
         }
         out.push(suggestion(pace, target, Some(rate), market.vendor));
@@ -139,32 +137,34 @@ pub fn suggest(steps: &[Step], market: Market) -> Vec<Suggestion> {
     out
 }
 
-/// Undercutting `step` by a copper.
+/// Joining `step` at its price, at the front.
 #[allow(clippy::cast_precision_loss)] // units, far below 2^52
 fn suggestion(pace: Pace, step: &Step, rate: Option<f64>, vendor: Option<u64>) -> Suggestion {
-    let price = step.price.saturating_sub(1).max(1);
     let hours = rate.map(|r| step.below as f64 / r);
     let why = match (step.below, hours) {
-        (0, _) => format!("Undercuts the cheapest listing, {}.", money(step.price)),
+        (0, _) => format!(
+            "Matches the cheapest listing, {}: first in line.",
+            money(step.price)
+        ),
         (n, Some(h)) => format!(
-            "Undercuts the {} at {}. {n} cheaper on sale, {}.",
+            "Goes ahead of the {} at {}. {n} cheaper on sale, {}.",
             units(step.units),
             money(step.price),
             wait(h),
         ),
         (n, None) => format!(
-            "Undercuts the {} at {}, with {n} cheaper on sale.",
+            "Goes ahead of the {} at {}, with {n} cheaper on sale.",
             units(step.units),
             money(step.price)
         ),
     };
     Suggestion {
         pace,
-        price,
+        price: step.price,
         ahead: step.below,
         hours,
         why,
-        vendor_better: vendor.is_some_and(|v| v >= price),
+        vendor_better: vendor.is_some_and(|v| v >= step.price),
     }
 }
 
@@ -249,7 +249,7 @@ mod tests {
     }
 
     #[test]
-    fn each_pace_undercuts_what_buyers_reach_in_its_time() {
+    fn each_pace_joins_what_buyers_reach_in_its_time() {
         // 12 an hour: an hour reaches the 1s 10c step (10 ahead), 8 hours the 1s 20c one (40
         // ahead); a day would reach 9g, but nobody pays that.
         let market = Market {
@@ -261,12 +261,12 @@ mod tests {
         let prices: Vec<(Pace, u64, u64)> = s.iter().map(|s| (s.pace, s.price, s.ahead)).collect();
         assert_eq!(
             prices,
-            [(Pace::Fast, 109, 10), (Pace::Typical, 119, 40)],
+            [(Pace::Fast, 110, 10), (Pace::Typical, 120, 40)],
             "patient would be the same as typical"
         );
         assert_eq!(
             s[0].why,
-            "Undercuts the 30 units at 1s 10c. 10 cheaper on sale, about an hour of buying."
+            "Goes ahead of the 30 units at 1s 10c. 10 cheaper on sale, about an hour of buying."
         );
         assert!(!s[0].vendor_better);
         // Without a reach, the wishful listing is a target for the patient.
@@ -277,11 +277,11 @@ mod tests {
                 ..market
             },
         );
-        assert_eq!(s.last().unwrap().price, 89_999);
+        assert_eq!(s.last().unwrap().price, 90_000);
     }
 
     #[test]
-    fn slow_sellers_undercut_the_cheapest_and_unknown_ones_only_that() {
+    fn slow_sellers_match_the_cheapest_and_unknown_ones_only_that() {
         let slow = Market {
             per_hour: Some(0.1),
             reach: Some(200),
@@ -289,8 +289,8 @@ mod tests {
         };
         let s = suggest(&steps(), slow);
         assert_eq!(s.len(), 1);
-        assert_eq!(s[0].price, 99);
-        assert_eq!(s[0].why, "Undercuts the cheapest listing, 1s.");
+        assert_eq!(s[0].price, 100);
+        assert_eq!(s[0].why, "Matches the cheapest listing, 1s: first in line.");
         // A vendor pays 1s 50c: more than the auction house.
         assert!(s[0].vendor_better);
         let s = suggest(&steps(), Market::default());
