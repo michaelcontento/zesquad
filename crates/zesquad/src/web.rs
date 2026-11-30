@@ -2365,10 +2365,24 @@ async fn auctions_page(
         )
     };
     let ids: Vec<u32> = found.iter().map(|f| f.id).collect();
+    // Every house's queries at once, each on its own connection: one after another they
+    // added up to most of the page's time.
+    let (prices, item_counts) = tokio::try_join!(
+        futures_util::future::try_join_all(
+            auctions::followed().map(|house| house_prices(&state.db, house, &ids, since)),
+        ),
+        db::item_counts(&state.db),
+    )?;
     let mut houses = Vec::new();
     let mut regions: Vec<RegionPrices> = Vec::new();
-    for house in auctions::followed() {
-        let status = db::house_status(&state.db, house.region, house.id).await?;
+    for HousePrices {
+        house,
+        status,
+        ranges,
+        series,
+        sold,
+    } in prices
+    {
         houses.push(HouseView {
             region: house.region,
             id: house.id,
@@ -2380,13 +2394,6 @@ async fn auctions_page(
             last_items: status.last_items,
         });
 
-        let ranges = db::price_ranges(&state.db, house.region, house.id, &ids, since).await?;
-        let series = db::price_series(&state.db, house.region, house.id, &ids, since).await?;
-        let sold = if ids.is_empty() {
-            sales::Sales::default()
-        } else {
-            db::sales_since(&state.db, house.region, house.id, Some(&ids), since).await?
-        };
         if regions.last().is_none_or(|r| r.region != house.region) {
             regions.push(RegionPrices {
                 region: house.region,
@@ -2423,8 +2430,48 @@ async fn auctions_page(
         failing: houses.iter().filter(|h| h.error.is_some()).count(),
         houses,
         regions,
-        items: db::item_counts(&state.db).await?,
+        items: item_counts,
         spark: (SPARK_WIDTH, SPARK_HEIGHT),
+    })
+}
+
+/// What the auctions page shows of one house: how collecting is going, and the prices and
+/// sales of the items searched for since `since`.
+struct HousePrices {
+    house: auctions::House,
+    status: db::HouseStatus,
+    ranges: Vec<db::PriceRange>,
+    series: Vec<db::PricePoint>,
+    sold: sales::Sales,
+}
+
+/// [`HousePrices`] for `house`, its queries all at once.
+async fn house_prices(
+    db: &SqlitePool,
+    house: auctions::House,
+    items: &[u32],
+    since: i64,
+) -> anyhow::Result<HousePrices> {
+    let (region, id) = (house.region, house.id);
+    let sold = async {
+        if items.is_empty() {
+            Ok(sales::Sales::default())
+        } else {
+            db::sales_since(db, region, id, Some(items), since).await
+        }
+    };
+    let (status, ranges, series, sold) = tokio::try_join!(
+        db::house_status(db, region, id),
+        db::price_ranges(db, region, id, items, since),
+        db::price_series(db, region, id, items, since),
+        sold,
+    )?;
+    Ok(HousePrices {
+        house,
+        status,
+        ranges,
+        series,
+        sold,
     })
 }
 
@@ -2709,11 +2756,13 @@ async fn item_page(
     let found = db::items_by_id(&state.db, &[id]).await?.pop();
     let res = Resolution::parse(query.res.as_deref());
 
-    let mut houses = Vec::new();
-    for house in auctions::followed() {
-        let prices = db::item_now(&state.db, house.region, house.id, id).await?;
-        houses.push((house, prices.map(|(_, p)| p)));
-    }
+    let pool = &state.db;
+    let houses: Vec<_> =
+        futures_util::future::try_join_all(auctions::followed().map(|house| async move {
+            let prices = db::item_now(pool, house.region, house.id, id).await?;
+            anyhow::Ok((house, prices.map(|(_, p)| p)))
+        }))
+        .await?;
     // The house asked for, else in the region asked for (or the default) where most is on
     // sale now.
     let region = overview_region(query.region.as_deref(), state.default_region);
