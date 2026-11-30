@@ -10,6 +10,7 @@ use anyhow::Context as _;
 use serde_json::Value;
 use sqlx::ConnectOptions as _;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
+use tracing::Instrument as _;
 use zesquad_core::access::{Role, Visibility};
 use zesquad_core::armory::{Documents, Endpoint, Profile};
 use zesquad_core::auctions;
@@ -2309,68 +2310,94 @@ pub async fn condense_auctions(
     .bind(from)
     .fetch_one(db)
     .await?;
+    let mut condensed = false;
     if let Some(first) = first.0 {
         for day in auctions::day(first)..today {
-            let start = day * auctions::DAY;
-            let rows = snapshots(db, region, house, start, start + auctions::DAY).await?;
-            let mut tx = begin_write(db).await?;
-            for item_rows in rows.chunk_by(|a, b| a.item == b.item) {
-                let Some(d) = auctions::daily(item_rows[0].item, item_rows) else {
-                    continue;
-                };
-                sqlx::query(
-                    "INSERT OR REPLACE INTO auction_daily
-                     (region, house, day, item, min_price, median_price, low_price, max_price,
-                      quantity, snapshots)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                )
-                .bind(region.as_str())
-                .bind(house)
-                .bind(day)
-                .bind(d.item)
-                .bind(int(d.min_price))
-                .bind(int(d.median_price))
-                .bind(int(d.low_price))
-                .bind(int(d.max_price))
-                .bind(int(d.quantity))
-                .bind(int(d.snapshots))
-                .execute(&mut *tx)
-                .await?;
-            }
-            condense_sales(&mut tx, region, house, day).await?;
-            sqlx::query(
-                "UPDATE auction_houses SET condensed_through = ? WHERE region = ? AND house = ?",
-            )
-            .bind(day)
-            .bind(region.as_str())
-            .bind(house)
-            .execute(&mut *tx)
-            .await?;
-            tx.commit().await?;
+            condense_day(db, region, house, day).await?;
             through = Some(day);
+            condensed = true;
         }
     }
     if let Some(through) = through {
         let keep_from = (today - keep_days).min(through + 1) * auctions::DAY;
-        sqlx::query("DELETE FROM auction_snapshots WHERE region = ? AND house = ? AND at < ?")
-            .bind(region.as_str())
-            .bind(house)
-            .bind(keep_from)
-            .execute(db)
-            .await?;
-        sqlx::query("DELETE FROM auction_snapshot_times WHERE region = ? AND house = ? AND at < ?")
-            .bind(region.as_str())
-            .bind(house)
-            .bind(keep_from)
-            .execute(db)
-            .await?;
-        sqlx::query("DELETE FROM auction_sales WHERE region = ? AND house = ? AND at < ?")
-            .bind(region.as_str())
-            .bind(house)
-            .bind(keep_from)
-            .execute(db)
+        // Traced only after condensing, when there's something to delete: not every minute.
+        let span = if condensed {
+            tracing::info_span!("prune auctions", %region, house)
+        } else {
+            tracing::Span::none()
+        };
+        prune_auctions(db, region, house, keep_from)
+            .instrument(span)
             .await?;
     }
+    Ok(())
+}
+
+/// Condenses a house's `day` into daily prices and sales, in one transaction.
+#[tracing::instrument(name = "condense day", skip(db), fields(%region))]
+async fn condense_day(db: &SqlitePool, region: Region, house: u32, day: i64) -> anyhow::Result<()> {
+    let start = day * auctions::DAY;
+    let rows = snapshots(db, region, house, start, start + auctions::DAY).await?;
+    let mut tx = begin_write(db).await?;
+    for item_rows in rows.chunk_by(|a, b| a.item == b.item) {
+        let Some(d) = auctions::daily(item_rows[0].item, item_rows) else {
+            continue;
+        };
+        sqlx::query(
+            "INSERT OR REPLACE INTO auction_daily
+             (region, house, day, item, min_price, median_price, low_price, max_price,
+              quantity, snapshots)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(region.as_str())
+        .bind(house)
+        .bind(day)
+        .bind(d.item)
+        .bind(int(d.min_price))
+        .bind(int(d.median_price))
+        .bind(int(d.low_price))
+        .bind(int(d.max_price))
+        .bind(int(d.quantity))
+        .bind(int(d.snapshots))
+        .execute(&mut *tx)
+        .await?;
+    }
+    condense_sales(&mut tx, region, house, day).await?;
+    sqlx::query("UPDATE auction_houses SET condensed_through = ? WHERE region = ? AND house = ?")
+        .bind(day)
+        .bind(region.as_str())
+        .bind(house)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Deletes a house's snapshots, their times and sales from before `keep_from`.
+async fn prune_auctions(
+    db: &SqlitePool,
+    region: Region,
+    house: u32,
+    keep_from: i64,
+) -> anyhow::Result<()> {
+    sqlx::query("DELETE FROM auction_snapshots WHERE region = ? AND house = ? AND at < ?")
+        .bind(region.as_str())
+        .bind(house)
+        .bind(keep_from)
+        .execute(db)
+        .await?;
+    sqlx::query("DELETE FROM auction_snapshot_times WHERE region = ? AND house = ? AND at < ?")
+        .bind(region.as_str())
+        .bind(house)
+        .bind(keep_from)
+        .execute(db)
+        .await?;
+    sqlx::query("DELETE FROM auction_sales WHERE region = ? AND house = ? AND at < ?")
+        .bind(region.as_str())
+        .bind(house)
+        .bind(keep_from)
+        .execute(db)
+        .await?;
     Ok(())
 }
 

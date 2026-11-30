@@ -95,6 +95,15 @@ impl AuctionSync {
             ITEMS_PER_ROUND,
         )
         .await?;
+        if due.is_empty() {
+            return Ok(());
+        }
+        self.look_up_items(due, now).await
+    }
+
+    /// Asks Battle.net about `due` items and stores what it says, for [`Self::learn_items`].
+    #[tracing::instrument(name = "item lookups", skip_all, fields(due = due.len()))]
+    async fn look_up_items(&self, due: Vec<u32>, now: i64) -> anyhow::Result<()> {
         let (mut found, mut missing) = (0, 0);
         for id in due {
             match self.item(id).await {
@@ -143,6 +152,15 @@ impl AuctionSync {
             ICONS_PER_ROUND,
         )
         .await?;
+        if due.is_empty() {
+            return Ok(());
+        }
+        self.look_up_icons(due, now).await
+    }
+
+    /// Asks Battle.net for `due` items' icons and stores them, for [`Self::learn_icons`].
+    #[tracing::instrument(name = "icon lookups", skip_all, fields(due = due.len()))]
+    async fn look_up_icons(&self, due: Vec<u32>, now: i64) -> anyhow::Result<()> {
         let (mut found, mut missing) = (0, 0);
         for id in due {
             let fetch = match self.client.item_media(items::REGION, id).await {
@@ -215,6 +233,7 @@ impl AuctionSync {
     /// # Errors
     ///
     /// On database errors.
+    #[tracing::instrument(name = "auction house update", skip_all, fields(region = %house.region, house = house.id))]
     pub async fn update(&self, house: House, now: i64) -> anyhow::Result<()> {
         let modified = db::auctions_modified(&self.db, house.region, house.id).await?;
         match self.fetch(house, &modified, now).await {
@@ -228,8 +247,9 @@ impl AuctionSync {
                 let taken = fetched.taken.unwrap_or(now);
                 let listings = fetched.listings;
                 let comparable = fetched.both_new;
+                let span = tracing::info_span!("compare listings");
                 let (packed, sales) = tokio::task::spawn_blocking(move || {
-                    compare(before, &listings, taken, comparable)
+                    span.in_scope(|| compare(before, &listings, taken, comparable))
                 })
                 .await??;
                 let turnover = db::Turnover {
@@ -267,6 +287,7 @@ impl AuctionSync {
     /// neither changed since `modified`. Each is asked for with `If-Modified-Since`, which
     /// Battle.net answers with a 304 and no body when the dump hasn't changed: polite, and
     /// saves downloading megabytes three checks out of four.
+    #[tracing::instrument(name = "fetch dumps", skip_all)]
     async fn fetch(
         &self,
         house: House,

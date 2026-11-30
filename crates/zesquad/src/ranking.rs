@@ -9,6 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
+use tracing::Instrument as _;
 use zesquad_core::Region;
 use zesquad_core::auctions::{self, Faction, House, ItemPrices, Scope};
 use zesquad_core::market;
@@ -230,7 +231,6 @@ fn rank(data: &Data, scope: Scope) -> Ranked {
 /// now: the stored ones if they're current (made by this [`VERSION`] from the same
 /// [`source`]), else ranked again and stored. Checking costs a few small reads; reading the
 /// data is the half second, and ranking every scope from it a few milliseconds more.
-#[tracing::instrument(skip_all, fields(%region))]
 async fn current(db: &SqlitePool, region: Region, now: i64) -> anyhow::Result<(Vec<Ranked>, bool)> {
     // Read before ranking: data stored meanwhile then makes the next check rank again.
     let source = source(db, region).await?;
@@ -258,6 +258,20 @@ async fn current(db: &SqlitePool, region: Region, now: i64) -> anyhow::Result<(V
         }
         return Ok((ranked, false));
     }
+    let ranked = rank_again(db, region, source, why, now)
+        .instrument(tracing::info_span!("rank auction overview", %region, why))
+        .await?;
+    Ok((ranked, true))
+}
+
+/// Reads `region`'s data, ranks every scope and stores the result, for [`current`].
+async fn rank_again(
+    db: &SqlitePool,
+    region: Region,
+    source: String,
+    why: &str,
+    now: i64,
+) -> anyhow::Result<Vec<Ranked>> {
     let started = std::time::Instant::now();
     let data = read(db, region).await?;
     let read_ms = started.elapsed().as_millis();
@@ -274,7 +288,7 @@ async fn current(db: &SqlitePool, region: Region, now: i64) -> anyhow::Result<(V
         total_ms = started.elapsed().as_millis(),
         "ranked the auction overview again"
     );
-    Ok((ranked, true))
+    Ok(ranked)
 }
 
 /// Ranks `region` again and stores it if its data changed since it was last ranked; the

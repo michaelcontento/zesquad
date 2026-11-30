@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use sqlx::SqlitePool;
 use tokio::sync::Notify;
+use tracing::Instrument as _;
 use zesquad_core::Region;
 use zesquad_core::armory::{Documents, Endpoint, Profile};
 use zesquad_core::discord;
@@ -64,30 +65,38 @@ impl Syncer {
         let interval = i64::try_from(self.interval.as_secs()).unwrap_or(i64::MAX);
         let due = db::due(&self.db, db::now(), interval).await?;
         for (region, key) in &due {
-            let before = db::armory_profile(&self.db, *region, key).await?;
-            let worn = db::worn_items(&self.db, *region, key).await?;
-            let fetched = self.fetch(*region, key).await;
-            if let Fetched::Failed(e) = &fetched {
-                tracing::warn!(character = %key, %region, "armory fetch failed: {e}");
-            }
-            let after = match &fetched {
-                Fetched::Found(docs) => {
-                    let mut parsed = Documents::default();
-                    for (endpoint, doc) in docs {
-                        parsed.set(*endpoint, doc.clone());
-                    }
-                    Some(Profile::from_documents(&parsed))
-                }
-                _ => None,
-            };
-            db::store(&self.db, region.as_str(), key, fetched).await?;
-            if let Some(after) = after {
-                self.keep_render(*region, key, &before, &after).await?;
-                if let Some(news) = discord::news(&before, &after, &worn) {
-                    self.announce(*region, key, &news, &after).await?;
-                }
-            }
+            self.refresh_one(*region, key).await?;
             tokio::time::sleep(PAUSE).await;
+        }
+        Ok(())
+    }
+
+    /// Fetches one character, stores it, keeps its render and announces its news. The span
+    /// names only the region; a failed fetch's warning, in it, names the character.
+    #[tracing::instrument(name = "armory refresh", skip(self, key))]
+    async fn refresh_one(&self, region: Region, key: &str) -> anyhow::Result<()> {
+        let before = db::armory_profile(&self.db, region, key).await?;
+        let worn = db::worn_items(&self.db, region, key).await?;
+        let fetched = self.fetch(region, key).await;
+        if let Fetched::Failed(e) = &fetched {
+            tracing::warn!(character = %key, %region, "armory fetch failed: {e}");
+        }
+        let after = match &fetched {
+            Fetched::Found(docs) => {
+                let mut parsed = Documents::default();
+                for (endpoint, doc) in docs {
+                    parsed.set(*endpoint, doc.clone());
+                }
+                Some(Profile::from_documents(&parsed))
+            }
+            _ => None,
+        };
+        db::store(&self.db, region.as_str(), key, fetched).await?;
+        if let Some(after) = after {
+            self.keep_render(region, key, &before, &after).await?;
+            if let Some(news) = discord::news(&before, &after, &worn) {
+                self.announce(region, key, &news, &after).await?;
+            }
         }
         Ok(())
     }
@@ -217,11 +226,15 @@ impl Syncer {
         let interval = i64::try_from(self.interval.as_secs()).unwrap_or(i64::MAX);
         let now = db::now();
         for (region, slug) in db::due_guilds(&self.db, now, interval, now - GUILD_INTEREST).await? {
-            let fetched = self.fetch_guild(region, &slug).await;
-            if let Fetched::Failed(e) = &fetched {
-                tracing::warn!(guild = %slug, %region, "guild fetch failed: {e}");
+            async {
+                let fetched = self.fetch_guild(region, &slug).await;
+                if let Fetched::Failed(e) = &fetched {
+                    tracing::warn!(guild = %slug, %region, "guild fetch failed: {e}");
+                }
+                db::store_guild(&self.db, region, &slug, fetched).await
             }
-            db::store_guild(&self.db, region, &slug, fetched).await?;
+            .instrument(tracing::info_span!("guild refresh", %region))
+            .await?;
             tokio::time::sleep(PAUSE).await;
         }
         Ok(())
