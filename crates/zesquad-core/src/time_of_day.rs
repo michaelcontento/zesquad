@@ -7,7 +7,6 @@
 //! midnight or a whole-week average, so a price drifting over the week doesn't read as a
 //! pattern within the day. See `docs/time-of-day.md` for why.
 
-use crate::archive::Utc;
 use crate::auctions::{self, DAY};
 use crate::candles::Tick;
 use crate::region::Region;
@@ -24,182 +23,153 @@ pub const MIN_WINDOW: usize = 12;
 /// Days an hour needs before its spread is shown: fewer than three say nothing about a spread.
 pub const MIN_DAYS: usize = 3;
 
-/// The clock the hours are read on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Zone {
-    Utc,
-    /// Central European (CET, CEST in summer): EU realm time.
-    Cet,
-    /// The four main US zones, with US daylight saving.
-    Eastern,
-    Central,
-    Mountain,
-    Pacific,
+/// A clock offered on the page whatever the visitor's own: realm times, UTC and the main US
+/// zones. Slug, short label, full name, time zone.
+const PRESETS: [(&str, &str, &str, &str); 6] = [
+    ("cet", "CET", "Central European time", "Europe/Paris"),
+    ("utc", "UTC", "UTC", "UTC"),
+    ("et", "ET", "US Eastern time", "America/New_York"),
+    ("ct", "CT", "US Central time", "America/Chicago"),
+    ("mt", "MT", "US Mountain time", "America/Denver"),
+    ("pt", "PT", "US Pacific time", "America/Los_Angeles"),
+];
+
+/// The clock the hours are read on: one of the [`PRESETS`], or any IANA time zone (the
+/// visitor's own, from their browser). Daylight saving and history come from the time zone
+/// database compiled in, so no file is read.
+#[derive(Debug, Clone)]
+pub struct Zone {
+    /// The preset's slug, or the IANA name.
+    key: String,
+    preset: Option<usize>,
+    tz: jiff::tz::TimeZone,
+}
+
+impl PartialEq for Zone {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
 }
 
 impl Zone {
-    pub const ALL: [Self; 6] = [
-        Self::Cet,
-        Self::Utc,
-        Self::Eastern,
-        Self::Central,
-        Self::Mountain,
-        Self::Pacific,
-    ];
+    fn preset(i: usize) -> Self {
+        let (slug, _, _, name) = PRESETS[i];
+        Self {
+            key: slug.to_owned(),
+            preset: Some(i),
+            // The bundled database has every preset's zone.
+            tz: jiff::tz::TimeZone::get(name).unwrap_or(jiff::tz::TimeZone::UTC),
+        }
+    }
+
+    /// The clocks every page offers.
+    pub fn presets() -> impl Iterator<Item = Self> {
+        (0..PRESETS.len()).map(Self::preset)
+    }
+
+    /// A preset by slug (`cet`), or a time zone by IANA name (`Europe/London`); `None` when
+    /// it's neither.
+    #[must_use]
+    pub fn get(s: &str) -> Option<Self> {
+        if let Some(i) = PRESETS.iter().position(|p| p.0 == s) {
+            return Some(Self::preset(i));
+        }
+        // Names only, so `+05:30` or a POSIX rule can't pass for a zone.
+        if s.is_empty()
+            || s.len() > 64
+            || !s.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+            || !s
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '_' | '-' | '+'))
+        {
+            return None;
+        }
+        let tz = jiff::tz::TimeZone::get(s).ok()?;
+        let key = tz.iana_name().unwrap_or(s).to_owned();
+        Some(Self {
+            key,
+            preset: None,
+            tz,
+        })
+    }
 
     /// The region's realm time: CET in Europe. US realms span the continent; Eastern stands
-    /// for them. No Taiwan house is followed and none of the zones is Taiwan's, so UTC rather
-    /// than a wrong clock.
+    /// for them. No Taiwan house is followed and no preset is Taiwan's, so UTC rather than a
+    /// wrong clock.
     #[must_use]
     pub fn realm(region: Region) -> Self {
-        match region {
-            Region::Eu => Self::Cet,
-            Region::Us => Self::Eastern,
-            Region::Tw => Self::Utc,
-        }
+        Self::preset(match region {
+            Region::Eu => 0,
+            Region::Us => 2,
+            Region::Tw => 1,
+        })
     }
 
-    /// From the page's `?tz=`; the region's realm time when missing or unknown.
+    /// For the page's `?tz=`: the preset's slug, or the IANA name.
     #[must_use]
-    pub fn parse(s: Option<&str>, region: Region) -> Self {
-        Self::ALL
-            .into_iter()
-            .find(|z| Some(z.slug()) == s)
-            .unwrap_or(Self::realm(region))
+    pub fn slug(&self) -> &str {
+        &self.key
     }
 
+    /// Whether this is one of the [`PRESETS`].
     #[must_use]
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::Utc => "utc",
-            Self::Cet => "cet",
-            Self::Eastern => "et",
-            Self::Central => "ct",
-            Self::Mountain => "mt",
-            Self::Pacific => "pt",
-        }
+    pub fn is_preset(&self) -> bool {
+        self.preset.is_some()
     }
 
-    /// The abbreviation in use at `at`, daylight saving included: CEST in a European summer,
-    /// EDT in an American one. For times read on this clock, so they can be converted.
+    /// Short and the same all year, for the picker: `CET`, or a zone's city (`New York`).
     #[must_use]
-    pub fn abbrev(self, at: i64) -> &'static str {
-        let summer = self.offset(at) > self.standard();
-        match (self, summer) {
-            (Self::Utc, _) => "UTC",
-            (Self::Cet, false) => "CET",
-            (Self::Cet, true) => "CEST",
-            (Self::Eastern, false) => "EST",
-            (Self::Eastern, true) => "EDT",
-            (Self::Central, false) => "CST",
-            (Self::Central, true) => "CDT",
-            (Self::Mountain, false) => "MST",
-            (Self::Mountain, true) => "MDT",
-            (Self::Pacific, false) => "PST",
-            (Self::Pacific, true) => "PDT",
+    pub fn label(&self) -> String {
+        match self.preset {
+            Some(i) => PRESETS[i].1.to_owned(),
+            None => self
+                .key
+                .rsplit('/')
+                .next()
+                .unwrap_or(&self.key)
+                .replace('_', " "),
         }
     }
 
-    /// Short and the same all year, for the picker.
+    /// In full, for sentences: `Central European time`, `London time`.
     #[must_use]
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Utc => "UTC",
-            Self::Cet => "CET",
-            Self::Eastern => "ET",
-            Self::Central => "CT",
-            Self::Mountain => "MT",
-            Self::Pacific => "PT",
+    pub fn name(&self) -> String {
+        match self.preset {
+            Some(i) => PRESETS[i].2.to_owned(),
+            None => format!("{} time", self.label()),
         }
     }
 
-    /// In full, for sentences.
+    /// Seconds to add to `at` (Unix seconds) for the local time, daylight saving included.
     #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Utc => "UTC",
-            Self::Cet => "Central European time",
-            Self::Eastern => "US Eastern time",
-            Self::Central => "US Central time",
-            Self::Mountain => "US Mountain time",
-            Self::Pacific => "US Pacific time",
-        }
+    pub fn offset(&self, at: i64) -> i64 {
+        jiff::Timestamp::from_second(at).map_or(0, |t| i64::from(self.tz.to_offset(t).seconds()))
     }
 
-    /// Seconds to add to `at` (Unix seconds) for the local time, daylight saving included:
-    /// the EU's from 01:00 UTC on the last Sunday of March to the last Sunday of October, the
-    /// US's from 02:00 local on the second Sunday of March to the first Sunday of November.
+    /// The abbreviation in use at `at`: CEST in a European summer, EDT in an American one,
+    /// `+0530` where the database has none. For times read on this clock, so they can be
+    /// converted.
     #[must_use]
-    pub fn offset(self, at: i64) -> i64 {
-        let year = Utc::from_unix(at).year;
-        let standard = self.standard();
-        let (start, end) = match self {
-            Self::Utc => return 0,
-            Self::Cet => (
-                last_sunday(year, 3) * DAY + HOUR,
-                last_sunday(year, 10) * DAY + HOUR,
-            ),
-            Self::Eastern | Self::Central | Self::Mountain | Self::Pacific => (
-                nth_sunday(year, 3, 2) * DAY + 2 * HOUR - standard,
-                nth_sunday(year, 11, 1) * DAY + 2 * HOUR - (standard + HOUR),
-            ),
-        };
-        if (start..end).contains(&at) {
-            standard + HOUR
-        } else {
-            standard
-        }
-    }
-
-    /// The offset outside daylight saving.
-    fn standard(self) -> i64 {
-        match self {
-            Self::Utc => 0,
-            Self::Cet => HOUR,
-            Self::Eastern => -5 * HOUR,
-            Self::Central => -6 * HOUR,
-            Self::Mountain => -7 * HOUR,
-            Self::Pacific => -8 * HOUR,
-        }
+    pub fn abbrev(&self, at: i64) -> String {
+        jiff::Timestamp::from_second(at).map_or_else(
+            |_| "UTC".to_owned(),
+            |t| self.tz.to_offset_info(t).abbreviation().to_owned(),
+        )
     }
 
     /// The local day (days since the epoch, as if the local clock were UTC) and hour of `at`.
     #[must_use]
-    pub fn day_hour(self, at: i64) -> (i64, u32) {
+    pub fn day_hour(&self, at: i64) -> (i64, u32) {
         let local = at + self.offset(at);
         let hour = u32::try_from(local.rem_euclid(DAY) / HOUR).unwrap_or_default();
         (local.div_euclid(DAY), hour)
     }
-}
 
-/// Days since the epoch of a calendar date (Howard Hinnant's `days_from_civil`).
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = y.div_euclid(400);
-    let yoe = y.rem_euclid(400);
-    let mp = (month + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
-/// 0 for Sunday: the epoch was a Thursday.
-fn weekday(day: i64) -> i64 {
-    (day + 4).rem_euclid(7)
-}
-
-fn last_sunday(year: i64, month: i64) -> i64 {
-    let last = if month == 12 {
-        days_from_civil(year + 1, 1, 1) - 1
-    } else {
-        days_from_civil(year, month + 1, 1) - 1
-    };
-    last - weekday(last)
-}
-
-fn nth_sunday(year: i64, month: i64, n: i64) -> i64 {
-    let first = days_from_civil(year, month, 1);
-    first + (7 - weekday(first)) % 7 + 7 * (n - 1)
+    /// When the local hour after `at`'s starts, in Unix seconds. Not always on the hour in
+    /// UTC: India's start at half past.
+    fn next_hour(&self, at: i64) -> i64 {
+        at + HOUR - (at + self.offset(at)).rem_euclid(HOUR)
+    }
 }
 
 /// An item in one snapshot.
@@ -280,7 +250,12 @@ pub struct Profile {
 /// each. `None` when no snapshot could be measured and nothing was compared.
 #[must_use]
 #[allow(clippy::cast_precision_loss)] // units and seconds, far below 2^52
-pub fn profile(points: &[Point], compared: &[Compared], zone: Zone, since: i64) -> Option<Profile> {
+pub fn profile(
+    points: &[Point],
+    compared: &[Compared],
+    zone: &Zone,
+    since: i64,
+) -> Option<Profile> {
     let mut points = points.to_vec();
     points.sort_by_key(|p| p.at);
     let mut on_sale: Vec<Vec<u64>> = vec![Vec::new(); 24];
@@ -302,14 +277,13 @@ pub fn profile(points: &[Point], compared: &[Compared], zone: Zone, since: i64) 
         ));
     }
 
-    // Units sold and seconds compared in each clock hour. Every zone here is a whole number
-    // of hours from UTC, so its hours start where UTC's do.
+    // Units sold and seconds compared in each clock hour.
     let mut sold = [(0.0f64, 0.0f64, 0i64); 24];
     for c in compared.iter().filter(|c| c.seconds > 0 && c.at >= since) {
         let (from, to) = (c.at - c.seconds, c.at);
         let mut t = from;
         while t < to {
-            let next = ((t.div_euclid(HOUR) + 1) * HOUR).min(to);
+            let next = zone.next_hour(t).min(to);
             let share = (next - t) as f64 / c.seconds as f64;
             let s = &mut sold[zone.day_hour(t).1 as usize];
             s.0 += c.sold as f64 * share;
@@ -757,55 +731,84 @@ mod tests {
         }
     }
 
+    fn zone(s: &str) -> Zone {
+        Zone::get(s).unwrap()
+    }
+
+    /// Unix seconds at a UTC date and hour.
+    fn at(y: i16, m: i8, d: i8, h: i8) -> i64 {
+        jiff::tz::TimeZone::UTC
+            .to_timestamp(jiff::civil::datetime(y, m, d, h, 0, 0, 0))
+            .unwrap()
+            .as_second()
+    }
+
     #[test]
     fn zones_follow_daylight_saving() {
-        let at = |y, m, d, h| days_from_civil(y, m, d) * DAY + h * HOUR;
         assert_eq!(MONDAY, at(2026, 11, 23, 0));
-        assert_eq!(weekday(days_from_civil(2026, 11, 29)), 0);
+        let cet = zone("cet");
         // EU 2026: 29 March to 25 October, at 01:00 UTC.
-        assert_eq!(last_sunday(2026, 3), days_from_civil(2026, 3, 29));
-        assert_eq!(last_sunday(2026, 10), days_from_civil(2026, 10, 25));
-        assert_eq!(Zone::Cet.offset(at(2026, 3, 29, 0) + 3_599), HOUR);
-        assert_eq!(Zone::Cet.offset(at(2026, 3, 29, 1)), 2 * HOUR);
-        assert_eq!(Zone::Cet.offset(at(2026, 10, 25, 0) + 3_599), 2 * HOUR);
-        assert_eq!(Zone::Cet.offset(at(2026, 10, 25, 1)), HOUR);
+        assert_eq!(cet.offset(at(2026, 3, 29, 0) + 3_599), HOUR);
+        assert_eq!(cet.offset(at(2026, 3, 29, 1)), 2 * HOUR);
+        assert_eq!(cet.offset(at(2026, 10, 25, 0) + 3_599), 2 * HOUR);
+        assert_eq!(cet.offset(at(2026, 10, 25, 1)), HOUR);
         // US 2026: 8 March 07:00 UTC (2am EST) to 1 November 06:00 UTC (2am EDT).
-        assert_eq!(nth_sunday(2026, 3, 2), days_from_civil(2026, 3, 8));
-        assert_eq!(nth_sunday(2026, 11, 1), days_from_civil(2026, 11, 1));
-        assert_eq!(Zone::Eastern.offset(at(2026, 3, 8, 7) - 1), -5 * HOUR);
-        assert_eq!(Zone::Eastern.offset(at(2026, 3, 8, 7)), -4 * HOUR);
-        assert_eq!(Zone::Eastern.offset(at(2026, 11, 1, 6) - 1), -4 * HOUR);
-        assert_eq!(Zone::Eastern.offset(at(2026, 11, 1, 6)), -5 * HOUR);
-        assert_eq!(Zone::Pacific.offset(at(2026, 7, 1, 0)), -7 * HOUR);
-        assert_eq!(Zone::Utc.offset(at(2026, 7, 1, 0)), 0);
+        let et = zone("et");
+        assert_eq!(et.offset(at(2026, 3, 8, 7) - 1), -5 * HOUR);
+        assert_eq!(et.offset(at(2026, 3, 8, 7)), -4 * HOUR);
+        assert_eq!(et.offset(at(2026, 11, 1, 6) - 1), -4 * HOUR);
+        assert_eq!(et.offset(at(2026, 11, 1, 6)), -5 * HOUR);
+        assert_eq!(zone("pt").offset(at(2026, 7, 1, 0)), -7 * HOUR);
+        assert_eq!(zone("utc").offset(at(2026, 7, 1, 0)), 0);
         // 03:00 UTC on Monday is 04:00 CET Monday and 22:00 Sunday in Eastern.
         let day = MONDAY / DAY;
-        assert_eq!(Zone::Cet.day_hour(MONDAY + 3 * HOUR), (day, 4));
-        assert_eq!(Zone::Eastern.day_hour(MONDAY + 3 * HOUR), (day - 1, 22));
+        assert_eq!(cet.day_hour(MONDAY + 3 * HOUR), (day, 4));
+        assert_eq!(et.day_hour(MONDAY + 3 * HOUR), (day - 1, 22));
+        // India is half an hour off: its hours start at half past in UTC.
+        let india = zone("Asia/Kolkata");
+        assert_eq!(india.day_hour(MONDAY + 3 * HOUR + 1_799), (day, 8));
+        assert_eq!(india.day_hour(MONDAY + 3 * HOUR + 1_800), (day, 9));
+        assert_eq!(india.next_hour(MONDAY), MONDAY + 1_800);
+        assert_eq!(cet.next_hour(MONDAY + 60), MONDAY + HOUR);
     }
 
     #[test]
     fn zones_name_their_season() {
-        let at = |y, m, d| days_from_civil(y, m, d) * DAY + 12 * HOUR;
-        let winter = at(2026, 1, 15);
-        let summer = at(2026, 7, 15);
-        // Early April: summer on both sides, though half a year before was too.
-        let april = at(2026, 4, 5);
-        assert_eq!(Zone::Cet.abbrev(winter), "CET");
-        assert_eq!(Zone::Cet.abbrev(summer), "CEST");
-        assert_eq!(Zone::Cet.abbrev(april), "CEST");
-        assert_eq!(Zone::Eastern.abbrev(winter), "EST");
-        assert_eq!(Zone::Pacific.abbrev(april), "PDT");
-        assert_eq!(Zone::Utc.abbrev(summer), "UTC");
+        let winter = at(2026, 1, 15, 12);
+        let summer = at(2026, 7, 15, 12);
+        assert_eq!(zone("cet").abbrev(winter), "CET");
+        assert_eq!(zone("cet").abbrev(summer), "CEST");
+        assert_eq!(zone("et").abbrev(winter), "EST");
+        assert_eq!(zone("pt").abbrev(at(2026, 4, 5, 12)), "PDT");
+        assert_eq!(zone("utc").abbrev(summer), "UTC");
+        assert_eq!(zone("Europe/London").abbrev(summer), "BST");
     }
 
     #[test]
-    fn zones_parse_and_default_to_realm_time() {
-        assert_eq!(Zone::parse(None, Region::Eu), Zone::Cet);
-        assert_eq!(Zone::realm(Region::Tw), Zone::Utc);
-        assert_eq!(Zone::parse(Some("x"), Region::Us), Zone::Eastern);
-        for z in Zone::ALL {
-            assert_eq!(Zone::parse(Some(z.slug()), Region::Eu), z);
+    fn zones_are_presets_or_iana_names() {
+        assert_eq!(Zone::realm(Region::Eu), zone("cet"));
+        assert_eq!(Zone::realm(Region::Us), zone("et"));
+        assert_eq!(Zone::realm(Region::Tw), zone("utc"));
+        for z in Zone::presets() {
+            assert_eq!(Zone::get(z.slug()), Some(z.clone()));
+            assert!(z.is_preset());
+        }
+        assert_eq!(zone("cet").label(), "CET");
+        assert_eq!(zone("cet").name(), "Central European time");
+        let ba = zone("America/Argentina/Buenos_Aires");
+        assert!(!ba.is_preset());
+        assert_eq!(ba.slug(), "America/Argentina/Buenos_Aires");
+        assert_eq!(ba.label(), "Buenos Aires");
+        assert_eq!(ba.name(), "Buenos Aires time");
+        for bad in [
+            "",
+            "x",
+            "Mars/Olympus",
+            "+05:30",
+            "EST5EDT,M3.2.0,M11.1.0",
+            "../etc",
+        ] {
+            assert_eq!(Zone::get(bad), None, "{bad}");
         }
     }
 
@@ -838,7 +841,7 @@ mod tests {
 
     #[test]
     fn a_daily_dip_shows_in_its_hour_and_not_elsewhere() {
-        let p = profile(&cheap_at_four(), &[], Zone::Cet, i64::MIN).unwrap();
+        let p = profile(&cheap_at_four(), &[], &zone("cet"), i64::MIN).unwrap();
         let four = p.hours[4].lowest.unwrap();
         assert!((four.mid + 20.0).abs() < 1e-9, "{four:?}");
         // The ends of the week can't be measured: they lack 9 hours on one side. Monday's
@@ -858,18 +861,18 @@ mod tests {
         assert_eq!(fours.len(), 6);
         assert!(fours.iter().all(|c| c.pct < -19.0));
         // In Eastern the same dip is at 22:00.
-        let et = profile(&cheap_at_four(), &[], Zone::Eastern, i64::MIN).unwrap();
+        let et = profile(&cheap_at_four(), &[], &zone("et"), i64::MIN).unwrap();
         assert!((et.hours[22].lowest.unwrap().mid + 20.0).abs() < 1e-9);
 
         // Two snapshots in an hour still make one day.
         let mut twice = cheap_at_four();
         twice.extend((0..7).map(|d| point(MONDAY + d * DAY + 3 * HOUR + 2_400, 80)));
-        let p = profile(&twice, &[], Zone::Cet, i64::MIN).unwrap();
+        let p = profile(&twice, &[], &zone("cet"), i64::MIN).unwrap();
         assert_eq!(p.hours[4].lowest.unwrap().n, 6);
         assert_eq!(p.cells.iter().filter(|c| c.hour == 4).count(), 6);
 
         // From Tuesday on, Monday isn't shown but still measures Tuesday's first hours.
-        let p = profile(&cheap_at_four(), &[], Zone::Cet, MONDAY + DAY).unwrap();
+        let p = profile(&cheap_at_four(), &[], &zone("cet"), MONDAY + DAY).unwrap();
         assert_eq!(p.days.len(), 6);
         assert_eq!(p.hours[1].lowest.unwrap().n, 6);
         assert_eq!(p.hours[10].lowest.unwrap().n, 6);
@@ -882,7 +885,7 @@ mod tests {
         let points: Vec<Point> = (0..7 * 24)
             .map(|i| point(MONDAY + i * HOUR, 1_000 - u64::try_from(i).unwrap()))
             .collect();
-        let p = profile(&points, &[], Zone::Utc, i64::MIN).unwrap();
+        let p = profile(&points, &[], &zone("utc"), i64::MIN).unwrap();
         for h in &p.hours {
             let s = h.lowest.unwrap();
             assert!(s.mid.abs() < 0.2, "{h:?}");
@@ -903,7 +906,7 @@ mod tests {
             c(5 * HOUR, HOUR, 6, 600),
             c(6 * HOUR + 1_800, 2 * HOUR, 8, 800),
         ];
-        let p = profile(&[], &compared, Zone::Utc, i64::MIN).unwrap();
+        let p = profile(&[], &compared, &zone("utc"), i64::MIN).unwrap();
         // 6 + 2 units over an hour and a half.
         assert!((p.hours[4].sold.unwrap() - 16.0 / 3.0).abs() < 1e-9);
         assert_eq!(p.hours[5].sold, Some(4.0));
@@ -912,9 +915,9 @@ mod tests {
         assert_eq!(p.hours[3].sold, None);
         assert!(p.cells.is_empty() && p.days.is_empty());
         // Compared before `since`: left out.
-        let p = profile(&[], &compared, Zone::Utc, MONDAY + 5 * HOUR + 1).unwrap();
+        let p = profile(&[], &compared, &zone("utc"), MONDAY + 5 * HOUR + 1).unwrap();
         assert_eq!(p.hours[4].sold, Some(4.0));
-        assert_eq!(profile(&[], &[], Zone::Utc, i64::MIN), None);
+        assert_eq!(profile(&[], &[], &zone("utc"), i64::MIN), None);
     }
 
     #[test]
@@ -928,7 +931,7 @@ mod tests {
                 house_sold: 30,
             });
         }
-        let p = profile(&cheap_at_four(), &compared, Zone::Cet, i64::MIN).unwrap();
+        let p = profile(&cheap_at_four(), &compared, &zone("cet"), i64::MIN).unwrap();
         let size = Size {
             plot_w: 240.0,
             price_h: 100.0,
@@ -989,7 +992,7 @@ mod tests {
         #[test]
         fn the_charts_stay_inside_their_panes(
             prices in prop::collection::vec((1u64..10_000_000, 0u64..500), 1..250),
-            zone in prop::sample::select(Zone::ALL.to_vec()),
+            name in prop::sample::select(vec!["cet", "utc", "et", "pt", "Asia/Kolkata", "Asia/Kathmandu", "Australia/Lord_Howe"]),
             start in 1_700_000_000i64..1_900_000_000,
         ) {
             let points: Vec<Point> = prices
@@ -1002,7 +1005,7 @@ mod tests {
                 .enumerate()
                 .map(|(i, &(_, q))| Compared { at: start + i64::try_from(i).unwrap() * 3_500, seconds: 3_500, sold: q, house_sold: q * 7 })
                 .collect();
-            let p = profile(&points, &compared, zone, i64::MIN).unwrap();
+            let p = profile(&points, &compared, &zone(name), i64::MIN).unwrap();
             prop_assert_eq!(p.hours.len(), 24);
             for h in &p.hours {
                 if let Some(s) = h.lowest {

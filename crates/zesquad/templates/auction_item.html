@@ -87,7 +87,7 @@
   {%- endif %}
 </section>
 
-<section class="panel hours">
+<section class="panel hours"{% if zone_guessed %} data-tz-guessed{% endif %}>
   <h2>Time of day</h2>
   {%- if let Some(hc) = hours %}
   {%- if let Some(b) = hc.band %}
@@ -124,7 +124,7 @@
     {%- endfor %}
     <path class="house" d="{{ b.house }}"/>
   </svg>
-  <p class="hint">Each hour of the day in {{ zone }}, over the snapshots kept (about a week). Every snapshot is measured against the median of the 24 hours around it, so a price drifting over the week doesn't read as a time of day. The line is the lowest listing's typical distance from that, across the days, and the band its middle half: where the band clears 0%, that hour is reliably cheaper or dearer. The dashed line is the median listing's. Under it, units of this item sold an hour (estimated, see the candles), and the whole house's as a line on its own scale, for when people trade at all. Hover an hour for its figures.</p>
+  <p class="hint">Each hour of the day in {{ zone }}, over the snapshots kept (about two weeks). Every snapshot is measured against the median of the 24 hours around it, so a price drifting over the week doesn't read as a time of day. The line is the lowest listing's typical distance from that, across the days, and the band its middle half: where the band clears 0%, that hour is reliably cheaper or dearer. The dashed line is the median listing's. Under it, units of this item sold an hour (estimated, see the candles), and the whole house's as a line on its own scale, for when people trade at all. Hover an hour for its figures.</p>
   {%- endif %}
   {%- if let Some(h) = hc.heat %}
   <svg class="heatmap" viewBox="0 0 {{ hc.heat_width }} {{ hc.heat_height }}" role="img"

@@ -25,7 +25,7 @@ rows) and `web::hours_chart` (the tooltips). This page explains the choices behi
 
 They answer different questions. The band chart says what a typical day looks like and how sure
 we can be. The heatmap says whether that pattern holds every day or comes from one odd day: a
-pattern that holds shows as a column, one odd day as a row. With only a week of data both
+pattern that holds shows as a column, one odd day as a row. With only two weeks of data both
 matter, and the average alone would hide the second.
 
 ## How a deviation is measured
@@ -103,39 +103,52 @@ sellers read low.
 
 ## Which clock
 
-Snapshots are stored in UTC. The hours are read on a picked clock (`?tz=`):
+Snapshots are stored in UTC. The hours are read on, in order of preference:
 
-- **Realm time by default.** EU realms keep Central European time (CET, CEST in summer). US
-  realms span the continent and the houses here are region-wide, so Eastern stands in for the
-  US.
-- **CET, UTC and the four main US zones** to pick from. A player in Canada can read the chart
-  on their own clock instead of converting.
-- Daylight saving follows each zone's rules: in the EU from 01:00 UTC on the last Sunday of
-  March to the last Sunday of October; in the US from 02:00 local time on the second Sunday of
-  March to the first Sunday of November. It is computed rather than loaded from a time zone
-  database, so the crate adds no dependency. The six zones are all the page offers.
+1. **A clock picked on the page** (`?tz=`): a preset's slug (`cet`, `utc`, `et`, `ct`, `mt`,
+   `pt`) or any IANA time zone name (`Europe/London`), so a link can carry anyone's clock. It
+   stays in the page's links (region, house and resolution).
+2. **The visitor's own**, which `static/time-zone.js` reads from the browser
+   (`Intl.DateTimeFormat().resolvedOptions().timeZone`) and keeps in the `zesquad_tz` cookie for
+   a year. It is offered first in the picker as "London (yours)". The cookie holds only the
+   zone's name, which a request's language and the hours people play give away anyway.
+3. **Realm time**, the guess before the script has run or without it: Central European time in
+   Europe, and Eastern for the US (realms span the continent and the houses here are
+   region-wide). A page drawn on the guess is marked `data-tz-guessed`; the script reloads it
+   once, after setting the cookie, and only if the cookie took.
+
+Realm time is a guess because Blizzard publishes none for Forever: the realm endpoints answer
+404 (see `battlenet-api.md`) and the realm status page doesn't list Forever. The visitor's clock
+makes the question mostly moot.
+
+- Zones come from the time zone database compiled into the binary (`jiff`, its bundled
+  `jiff-tzdb`), so daylight saving and odd offsets (India's +5:30, Nepal's +5:45) are right and
+  no file is read. A name the database doesn't know, or anything that isn't a name (`+05:30`,
+  a POSIX rule), is ignored.
+- Hours are local clock hours. In India they start at half past in UTC: a snapshot is in the
+  local hour it was taken in, and sales are shared among local hours.
 - A day crossing a change of clock has 23 or 25 hours. Each snapshot simply lands in the
   local hour it was taken in, and an hour of a day counts once in the hour's spread however
   many snapshots it had (two, when the clock goes back).
-- Times are labelled with the abbreviation in use: CEST and EDT in summer, CET and EST in
-  winter, so a reader can convert them. The picker's labels (CET, ET) stay the same all year.
-- Taiwan isn't followed and none of the zones is its own, so a Taiwan house would read in UTC.
-- The picked clock stays in the page's links (region, house and resolution) unless it is the
-  house's realm time. The links' URLs stay as they were for everyone who doesn't pick one.
+- Times are labelled with the abbreviation in use (CEST and EDT in summer, CET and EST in
+  winter, BST in a British summer, `+0530` where the database has none), so a reader can
+  convert them. The picker's labels (CET, ET, a zone's city) stay the same all year.
+- Taiwan isn't followed and no preset is its own, so a Taiwan house would default to UTC.
 
 ## What this can and can't show
 
-- **A week, not ten days.** Hourly snapshots are kept for seven whole days. After that, a day
-  is condensed into one row (`auction_daily`) and its hours are gone. So each hour has at most
-  seven samples, and in practice about six after the edges. Ten days or more would need one of:
-  - keeping snapshots longer: about 9 million rows and 400 MB a week across the followed houses;
+- **Two weeks.** Hourly snapshots are kept for fourteen whole days (`KEEP_DAYS`). After that,
+  a day is condensed into one row (`auction_daily`) and its hours are gone. So each hour has at
+  most fourteen samples, about thirteen after the edges, and a weekend shows up twice. More
+  would need one of:
+  - keeping snapshots longer: about 45 MB a day across the eight followed houses (measured
+    2026-11-30);
   - or condensing each finished day's hours into a small per-item, per-hour summary, such as
     each hour's deviation, sales and seconds compared. That would be about 24 times
     `auction_daily`'s rows and would let the profile cover months.
 
-  The band chart and heatmap work unchanged with either. Whether it's worth doing depends on
-  whether a week shows anything.
-- **Thin items stay noisy.** With six samples an hour and a market that trades a few units a
+  The band chart and heatmap work unchanged with either.
+- **Thin items stay noisy.** With a dozen samples an hour and a market that trades a few units a
   day, the band will be wide. That is the honest answer, and it is why the band is there. Read
   the house line for volume, and treat a single item's dip as real only when the band clears 0%
   and the heatmap shows a column.
@@ -144,5 +157,5 @@ Snapshots are stored in UTC. The hours are read on a picked clock (`?tz=`):
   log on", so the auction's duration and the house's busy hours matter more than the posting
   hour. For buyers, the lowest listing at the hour they look is exactly what they pay, so the
   band chart answers them directly.
-- **Nothing here is a trade signal.** It describes the last week. Patches, holidays and one
-  big seller can all change next week.
+- **Nothing here is a trade signal.** It describes the last two weeks. Patches, holidays and
+  one big seller can all change the next.

@@ -151,7 +151,8 @@ Fetching and reading a house's two dumps takes about a second.
 
 `auction_snapshot_times` has a row per stored snapshot. Pages count snapshots there, and find a
 few items' prices by looking each one up in each snapshot by key (about 170 snapshots a week),
-instead of scanning the week's millions of rows.
+instead of scanning millions of rows. It also keeps the house's units sold since the snapshot
+before (`sold`), so an item's hours of the day don't sum every item's sales.
 
 `/auctions`, linked in the header, has a search box (a plain GET form, `?q=`, that htmx swaps
 in as you type, like the guild roster's). A search shows up to 20 items whose name contains what
@@ -246,8 +247,9 @@ overview's filters.
   collecting are left out, like a trading chart), the price levels round numbers just outside
   the range, a dashed line at the last close. Each candle's figures are its `<title>`, so
   hovering shows them without script.
-- Time of day (`zesquad_core::time_of_day`, `db::item_hours`): the week's snapshots by hour of
-  the day on a picked clock (`?tz=`, realm time by default). Each snapshot is measured against
+- Time of day (`zesquad_core::time_of_day`, `db::item_hours`): the two weeks' snapshots by
+  hour of the day on the visitor's clock (picked with `?tz=`, else the browser's from
+  `static/time-zone.js`, else realm time). Each snapshot is measured against
   the median of the 24 hours around it. A band chart shows each hour's spread across the days,
   with units sold an hour (the item's and the whole house's) under it, and a heatmap has a row
   a day. The reasoning is in [`time-of-day.md`](time-of-day.md).

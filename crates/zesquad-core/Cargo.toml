@@ -13,6 +13,8 @@ serde_json = "1.0.154"
 httpdate = "1.0.3"
 thiserror = "2.0.21"
 png = "0.18.1"
+# Time zones for reading hours on a visitor's clock; the database is compiled in, no file read.
+jiff = { version = "1.0.2", default-features = false, features = ["std", "tzdb-bundle-always"] }
 
 [dev-dependencies]
 proptest = "1.12.0"

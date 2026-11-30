@@ -2503,7 +2503,10 @@ struct ItemPage {
     /// Its hours of the day over the snapshots kept.
     hours: Option<HoursChart>,
     /// The clock those hours are read on, in full.
-    zone: &'static str,
+    zone: String,
+    /// Whether that clock is a guess (realm time), not picked or known from the browser: the
+    /// page's script then reloads it once it has told the server the browser's.
+    zone_guessed: bool,
     /// The item now in every house followed.
     houses: Vec<HouseNow>,
 }
@@ -2602,13 +2605,45 @@ const HOURS_SIZE: time_of_day::Size = time_of_day::Size {
 const HEAT_ROW_H: f64 = 20.0;
 const HEAT_LABELS_W: f64 = 76.0;
 
+/// The cookie the page's script keeps the browser's time zone in (`static/time-zone.js`).
+const TZ_COOKIE: &str = "zesquad_tz";
+
+/// Hours of the day are read over the snapshots kept.
+const HOURS_DAYS: i64 = crate::auctions::KEEP_DAYS;
+
+/// The clock an item page reads hours on.
+struct Clock {
+    zone: Zone,
+    /// Picked on the page (`?tz=`), kept in its links.
+    picked: Option<Zone>,
+    /// The browser's, from the cookie.
+    browser: Option<Zone>,
+}
+
+impl Clock {
+    /// The one picked, else the browser's, else the house's realm time.
+    fn new(tz: Option<&str>, headers: &HeaderMap, region: Region) -> Self {
+        let picked = tz.and_then(Zone::get);
+        let browser = crate::auth::cookie(headers, TZ_COOKIE).and_then(Zone::get);
+        let zone = picked
+            .clone()
+            .or_else(|| browser.clone())
+            .unwrap_or_else(|| Zone::realm(region));
+        Self {
+            zone,
+            picked,
+            browser,
+        }
+    }
+}
+
 /// The item page's link for a house and resolution, and the clock its hours are read on when
-/// one was picked other than realm time.
+/// one was picked.
 fn item_href(
     item: u32,
     house: auctions::House,
     res: candles::Resolution,
-    zone: Option<Zone>,
+    zone: Option<&Zone>,
 ) -> String {
     let mut href = format!(
         "/auctions/items/{item}?region={}&house={}&res={}",
@@ -2618,7 +2653,7 @@ fn item_href(
     );
     if let Some(z) = zone {
         href.push_str("&tz=");
-        href.push_str(z.slug());
+        href.push_str(&urlencode(z.slug()));
     }
     href
 }
@@ -2628,6 +2663,7 @@ async fn item_page(
     nav: Nav,
     Path(id): Path<u32>,
     Query(query): Query<ItemQuery>,
+    headers: HeaderMap,
 ) -> Result<ItemPage> {
     use candles::Resolution;
     if !db::item_seen(&state.db, id).await? {
@@ -2660,9 +2696,8 @@ async fn item_page(
         .iter()
         .find(|(h, _)| *h == house)
         .and_then(|(_, p)| *p);
-    let zone = Zone::parse(query.tz.as_deref(), house.region);
-    // Kept in links only when it isn't the house's realm time.
-    let picked = (zone != Zone::realm(house.region)).then_some(zone);
+    let clock = Clock::new(query.tz.as_deref(), &headers, house.region);
+    let picked = clock.picked.as_ref();
 
     let since = res.start(now - res.span());
     let history = db::item_history(&state.db, house.region, house.id, id, since).await?;
@@ -2675,18 +2710,18 @@ async fn item_page(
         now - PRICE_DAYS * auctions::DAY,
     )
     .await?;
-    // Half a day before the week too, if still kept, so its first hours can be measured.
-    let week = now - PRICE_DAYS * auctions::DAY;
+    // Half a day before too, if still kept, so the first hours can be measured.
+    let kept = now - HOURS_DAYS * auctions::DAY;
     let (points, compared) = db::item_hours(
         &state.db,
         house.region,
         house.id,
         id,
-        week - time_of_day::HALF_WINDOW,
+        kept - time_of_day::HALF_WINDOW,
     )
     .await?;
-    let hours = time_of_day::profile(&points, &compared, zone, week)
-        .and_then(|p| hours_chart(&p, zone, now));
+    let hours = time_of_day::profile(&points, &compared, &clock.zone, kept)
+        .and_then(|p| hours_chart(&p, &clock.zone, now));
 
     Ok(ItemPage {
         nav,
@@ -2703,7 +2738,7 @@ async fn item_page(
             .map(Money::from_copper),
         wowhead: format!("{}{id}", zesquad_core::armory::WOWHEAD_ITEM),
         place: format!("{} · {}", house.region.name(), house.label()),
-        filters: item_filters(id, house, res, picked),
+        filters: item_filters(id, house, res, &clock),
         stats: item_stats(current, &history.readings, &sold, id),
         chart: item_chart(&candles, res),
         span: match res {
@@ -2712,7 +2747,8 @@ async fn item_page(
             Resolution::Week => "the last two years, a candle a week".to_owned(),
         },
         hours,
-        zone: zone.name(),
+        zone: clock.zone.name(),
+        zone_guessed: clock.picked.is_none() && clock.browser.is_none(),
         houses: houses
             .into_iter()
             .map(|(h, now)| HouseNow {
@@ -2737,8 +2773,9 @@ fn item_filters(
     id: u32,
     house: auctions::House,
     res: candles::Resolution,
-    zone: Option<Zone>,
+    clock: &Clock,
 ) -> Vec<ItemFilter> {
+    let zone = clock.picked.as_ref();
     let in_region = |region: Region| {
         auctions::followed()
             .find(|h| h.region == region && h.id == house.id)
@@ -2780,21 +2817,52 @@ fn item_filters(
         },
         ItemFilter {
             label: "Hours in",
-            choices: Zone::ALL
-                .iter()
-                .map(|&z| ItemChoice {
-                    label: z.label().to_owned(),
-                    href: item_href(
-                        id,
-                        house,
-                        res,
-                        (z != Zone::realm(house.region)).then_some(z),
-                    ),
-                    on: zone.map_or(z == Zone::realm(house.region), |picked| picked == z),
-                })
-                .collect(),
+            choices: zone_choices(id, house, res, clock),
         },
     ]
+}
+
+/// The clocks to read hours on: the browser's when known (the default then), one picked from
+/// a shared link, and the presets. Without the browser's, realm time is the default.
+fn zone_choices(
+    id: u32,
+    house: auctions::House,
+    res: candles::Resolution,
+    clock: &Clock,
+) -> Vec<ItemChoice> {
+    let realm = Zone::realm(house.region);
+    let mut choices = Vec::new();
+    if let Some(b) = &clock.browser {
+        choices.push(ItemChoice {
+            label: format!("{} (yours)", b.label()),
+            href: item_href(id, house, res, None),
+            on: clock.picked.as_ref().is_none_or(|p| p == b),
+        });
+    }
+    if let Some(p) = clock
+        .picked
+        .as_ref()
+        .filter(|p| !p.is_preset() && clock.browser.as_ref() != Some(*p))
+    {
+        choices.push(ItemChoice {
+            label: p.label(),
+            href: item_href(id, house, res, Some(p)),
+            on: true,
+        });
+    }
+    for z in Zone::presets() {
+        // Without the browser's, realm time needs no `tz`, as before there was a choice.
+        let default = clock.browser.is_none() && z == realm;
+        choices.push(ItemChoice {
+            label: z.label(),
+            href: item_href(id, house, res, (!default).then_some(&z)),
+            on: match &clock.picked {
+                Some(p) => *p == z && clock.browser.as_ref() != Some(p),
+                None => default,
+            },
+        });
+    }
+    choices
 }
 
 /// The figures above the chart: the item in the house now, how it moved, how it sells.
@@ -2903,7 +2971,7 @@ fn item_chart(candles: &[candles::Candle], res: candles::Resolution) -> Option<I
 }
 
 /// The hours of the day laid out, with each hour's and each cell's tooltip.
-fn hours_chart(p: &time_of_day::Profile, zone: Zone, now: i64) -> Option<HoursChart> {
+fn hours_chart(p: &time_of_day::Profile, zone: &Zone, now: i64) -> Option<HoursChart> {
     use time_of_day::percent;
     let band = time_of_day::band_chart(p, HOURS_SIZE);
     let heat = time_of_day::heatmap(p, HOURS_SIZE.plot_w, HEAT_ROW_H);

@@ -3523,15 +3523,6 @@ async fn an_items_page_shows_its_hours_of_the_day() {
     let db = app.db().await;
     let today = zesquad::db::now().div_euclid(DAY) * DAY;
     seed_hours(&db, today).await;
-    let titles = |page: &str, group: &str| -> Vec<String> {
-        page.split(group)
-            .skip(1)
-            .map(|g| {
-                let t = &g[g.find("<title>").unwrap() + 7..];
-                t[..t.find("</title>").unwrap()].to_owned()
-            })
-            .collect()
-    };
 
     // In realm time by default: 04:00 reads 20% under the 24 hours around it every day, the
     // other hours at it; the sales show in the hour before the snapshot that found them.
@@ -3539,10 +3530,12 @@ async fn an_items_page_shows_its_hours_of_the_day() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(picked(&page), ["Europe", "Horde PvP", "Hourly", "CET"]);
     assert!(page.contains("Each hour of the day in Central European time"));
+    // A guess: the page's script reloads it once it has told the browser's clock.
+    assert!(page.contains("data-tz-guessed"));
     let hours = titles(&page, r#"<g class="hour">"#);
     assert_eq!(hours.len(), 24);
     // CET, or CEST in summer.
-    let cet = Zone::Cet.abbrev(zesquad::db::now());
+    let cet = Zone::get("cet").unwrap().abbrev(zesquad::db::now());
     assert!(
         hours[4].starts_with(&format!(
             "04:00–04:59 {cet}\nlowest listing −20% (middle half −20% to −20%,"
@@ -3594,6 +3587,71 @@ async fn an_items_page_shows_its_hours_of_the_day() {
     );
     // Picking realm time again drops it from the link.
     assert!(page.contains(r#"href="/auctions/items/2589?region=eu&#38;house=113&#38;res=hour""#));
+}
+
+/// The `<title>` of each SVG group starting with `group`, in order.
+fn titles(page: &str, group: &str) -> Vec<String> {
+    page.split(group)
+        .skip(1)
+        .map(|g| {
+            let t = &g[g.find("<title>").unwrap() + 7..];
+            t[..t.find("</title>").unwrap()].to_owned()
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn an_items_hours_are_read_on_the_visitors_clock() {
+    use zesquad_core::auctions::DAY;
+    let app = app_with_auctions(true, None, true).await;
+    app.wait_for("/auctions", "1 in neither, 5 with icons.")
+        .await;
+    let today = zesquad::db::now().div_euclid(DAY) * DAY;
+    seed_hours(&app.db().await, today).await;
+
+    // With the browser's clock known (Toronto keeps US Eastern time), that's the default and
+    // the first choice, and the page isn't a guess.
+    let browser = "zesquad_tz=America/Toronto";
+    let page = app
+        .get_with("/auctions/items/2318?region=eu&house=113", browser)
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert_eq!(picked(&page)[3], "Toronto (yours)");
+    assert!(page.contains("Each hour of the day in Toronto time"));
+    assert!(!page.contains("data-tz-guessed"));
+    let hours = titles(&page, r#"<g class="hour">"#);
+    assert!(hours[22].contains("lowest listing −20%"), "{}", hours[22]);
+    // Realm time is now a pick like the others, kept in the links.
+    assert!(page.contains(
+        r#"href="/auctions/items/2318?region=eu&#38;house=113&#38;res=hour&#38;tz=cet""#
+    ));
+    // A picked clock beats the browser's; a zone that isn't one is ignored.
+    let page = app
+        .get_with("/auctions/items/2318?region=eu&house=113&tz=cet", browser)
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert_eq!(picked(&page)[3], "CET");
+    let page = app
+        .get_with(
+            "/auctions/items/2318?region=eu&house=113",
+            "zesquad_tz=Mars/Base",
+        )
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert_eq!(picked(&page)[3], "CET");
+    // Any zone can be shared in a link: it's offered beside the presets.
+    let (_, page) = app
+        .get("/auctions/items/2318?region=eu&house=113&tz=Asia%2FKolkata")
+        .await;
+    assert_eq!(picked(&page)[3], "Kolkata");
+    assert!(page.contains("Each hour of the day in Kolkata time"));
+    assert!(page.contains("&#38;res=day&#38;tz=Asia%2FKolkata"));
 }
 
 #[tokio::test]
@@ -3823,10 +3881,11 @@ async fn seed_hours(db: &sqlx::SqlitePool, today: i64) {
         quantity: 30,
         auctions: 6,
     };
+    let (cet, et) = (Zone::get("cet").unwrap(), Zone::get("et").unwrap());
     for hour in 0..6 * 24 {
         let at = today - 6 * DAY + hour * 3_600;
-        let cet = Zone::Cet.day_hour(at).1;
-        let et = Zone::Eastern.day_hour(at).1;
+        let cet = cet.day_hour(at).1;
+        let et = et.day_hour(at).1;
         let snapshot = Snapshot {
             items: vec![
                 prices(2318, if et == 22 { 800 } else { 1_000 }),
