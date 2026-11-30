@@ -2,6 +2,16 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.11.30.6
+
+### Features
+
+- Trace each database call inside requests and background work ([ec8d292](https://github.com/tinnet/zesquad/commit/ec8d292ca0ea919b943f66104326213497a8af09))
+
+### Performance
+
+- Load the auctions page's houses at the same time ([058b71c](https://github.com/tinnet/zesquad/commit/058b71c4b7865ceaca72abca1256174471e5788b))
+
 ## 2026.11.30.5
 
 ### Features
