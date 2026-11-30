@@ -2,6 +2,12 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.11.30.5
+
+### Features
+
+- Trace background sync work as well as requests ([af8d695](https://github.com/tinnet/zesquad/commit/af8d695c175bfc41a608395f836edaeec8866df7))
+
 ## 2026.11.30.4
 
 ### Features
