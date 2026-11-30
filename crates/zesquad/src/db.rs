@@ -1939,8 +1939,8 @@ pub async fn store_auctions_with(
         .await?;
         for s in sales.map_or(&[][..], |s| &s.items) {
             sqlx::query(
-                "INSERT OR REPLACE INTO auction_sales (region, house, at, item, sold, value)
-                 VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT OR REPLACE INTO auction_sales (region, house, at, item, sold, value, high)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(region.as_str())
             .bind(house)
@@ -1948,6 +1948,7 @@ pub async fn store_auctions_with(
             .bind(s.item)
             .bind(int(s.sold))
             .bind(int(s.value))
+            .bind(int(s.high))
             .execute(&mut *tx)
             .await?;
         }
@@ -2445,6 +2446,8 @@ pub async fn sales_since(
                 item,
                 sold: uint(sold),
                 value: uint(value),
+                // Summed over many comparisons: not kept.
+                high: 0,
             })
             .collect(),
     })
@@ -2846,6 +2849,16 @@ mod tests {
     use super::*;
     use zesquad_core::auctions::{DAY, ItemPrices, Snapshot};
 
+    /// Sales without a dearest unit, as summed.
+    fn sold(item: u32, sold: u64, value: u64) -> zesquad_core::sales::ItemSales {
+        zesquad_core::sales::ItemSales {
+            item,
+            sold,
+            value,
+            high: 0,
+        }
+    }
+
     async fn temp_db() -> (tempfile::TempDir, SqlitePool) {
         let dir = tempfile::tempdir().unwrap();
         let db = open(&dir.path().join("test.db"), Region::Eu).await.unwrap();
@@ -3000,11 +3013,10 @@ mod tests {
 
     #[tokio::test]
     async fn sales_are_kept_with_their_snapshot_then_condensed() {
-        use zesquad_core::sales::{ItemSales, Sales};
+        use zesquad_core::sales::Sales;
 
         let (_dir, db) = temp_db().await;
         let first_day = 20_000 * DAY;
-        let sold = |item, sold, value| ItemSales { item, sold, value };
         // Day 0: the first snapshot (nothing to compare), then two compared an hour apart;
         // day 1: one more.
         let rounds = [

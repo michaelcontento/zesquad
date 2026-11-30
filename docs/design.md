@@ -267,9 +267,19 @@ The next snapshot is compared with them:
   Auction houses in `docs/battlenet-api.md`), so an hour apart that means `LONG` and
   `VERY_LONG`; anything shorter may have expired and doesn't count.
 - Still up with fewer units (part of a commodity stack bought): the difference sold.
-- Cancelled auctions look like sales, so items people undercut and relist often read high;
-  auctions listed and bought within the hour are never seen, so quick sellers read low. Pages
-  call it an estimate.
+- A commodity auction gone while a cheaper one of the same item stayed up untouched: cancelled,
+  not sold. Commodities are bought by quantity, cheapest first, so nothing dearer than an
+  untouched auction can have been bought. People undercut, cancel and relist all day; before
+  this rule (until 2026-11-30, migration 0024) that churn counted as sales, several times the
+  real figure for busy items. Days condensed before it keep their old figures; the raw dumps
+  can rebuild them.
+- Cancelling the cheapest auction still looks like a sale, as does any gear auction gone with
+  time left (gear is picked one by one, so no such rule holds), so items people relist often
+  read high; auctions listed and bought within the hour are never seen, so quick sellers read
+  low. Pages call it an estimate.
+- With each item's sales goes the dearest unit sold (`auction_sales.high`): for a commodity,
+  how far up its listings buying reached in that hour. Listings mark which dump they came from
+  (commodities or items) in the packed format's version 2; version 1 is still read, as items.
 
 The time between dumps is their `Last-Modified`, not our fetch times. Dumps are only compared
 when both were new (neither fetched again just to complete the snapshot) and at most two hours

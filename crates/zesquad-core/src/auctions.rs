@@ -311,6 +311,8 @@ pub fn read(dumps: &[&str]) -> Result<(Snapshot, Vec<Listing>), serde_json::Erro
                 quantity: auction.quantity,
                 unit_price: auction.unit_price(),
                 time_left: auction.time_left,
+                // Only the commodities dump gives a price per unit.
+                commodity: auction.unit_price.is_some(),
             });
             // Order-independent: a sum of the ids, spread out so near ids don't cancel.
             fingerprint = fingerprint.wrapping_add(auction.id.wrapping_mul(0x9E37_79B9_7F4A_7C15));
@@ -486,8 +488,15 @@ mod tests {
                 quantity: 1,
                 unit_price: Some(1401),
                 time_left: TimeLeft::Short,
+                commodity: false,
             }
         );
+        // Commodities are marked, items not.
+        assert_eq!(
+            listings.iter().filter(|l| l.commodity).count(),
+            commodities.matches("\"unit_price\"").count()
+        );
+        assert!(listings.iter().any(|l| l.commodity) && !listings[1].commodity);
         // Bid-only, and a whole buyout split per unit.
         assert_eq!(listings[6].unit_price, None);
         assert_eq!(

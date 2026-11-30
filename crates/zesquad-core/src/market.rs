@@ -471,7 +471,12 @@ mod tests {
             seconds,
             items: items
                 .iter()
-                .map(|&(item, sold, value)| ItemSales { item, sold, value })
+                .map(|&(item, sold, value)| ItemSales {
+                    item,
+                    sold,
+                    value,
+                    high: 0,
+                })
                 .collect(),
         };
         let houses = [

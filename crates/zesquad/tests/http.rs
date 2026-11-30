@@ -4319,18 +4319,22 @@ async fn sales_are_estimated_from_auctions_gone_by_the_next_dump() {
     assert_eq!((sales.seconds, sales.items.len()), (0, 0));
 
     // An hour on (by Last-Modified), what's gone with hours left, or shrank, sold; 1002 had
-    // under half an hour left and may have expired, so it doesn't count.
+    // under half an hour left and may have expired, so it doesn't count. 2004 (3 of 2592 at
+    // 60c) is gone too, but 2005 (at 40c) stayed untouched: commodities sell cheapest first,
+    // so 2004 was cancelled.
     app.fake.next_dumps.store(true, Ordering::SeqCst);
     sync.update(eu110, db::now() + 1).await.unwrap();
     let sales = db::sales_since(&db, Region::Eu, 110, None, week)
         .await
         .unwrap();
-    let sold = |item, sold, value| ItemSales { item, sold, value };
+    let sold = |item, sold, value| ItemSales {
+        item,
+        sold,
+        value,
+        high: 0,
+    };
     assert_eq!(sales.seconds, 3_600);
-    assert_eq!(
-        sales.items,
-        [sold(2589, 8, 80), sold(2592, 3, 180), sold(11208, 1, 1_600)]
-    );
+    assert_eq!(sales.items, [sold(2589, 8, 80), sold(11208, 1, 1_600)]);
 
     // An hour compared is too little to show a rate; five more hours without sales make six.
     let (_, page) = app.get("/auctions?q=made-up").await;
@@ -4361,8 +4365,9 @@ async fn sales_are_estimated_from_auctions_gone_by_the_next_dump() {
     let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
     assert_eq!(
         squash(rows),
-        "Made-up Item 11208 4 64s Made-up Item 2592 12 7s 20c Made-up Item 2589 32 3s 20c"
+        "Made-up Item 11208 4 64s Made-up Item 2589 32 3s 20c"
     );
+
 }
 
 #[tokio::test]
