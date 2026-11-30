@@ -25,11 +25,38 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context as _;
-use axum::http::StatusCode;
+use axum::body::Body;
+use axum::extract::MatchedPath;
+use axum::http::{Request, Response, StatusCode};
 use tokio::sync::Notify;
 use tower_http::compression::CompressionLayer;
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
+
+/// Responses slower than this are logged as warnings.
+const SLOW_RESPONSE: Duration = Duration::from_millis(250);
+
+/// Each request's span, which slow statements and other events inside it are logged in. It
+/// names the route, not the URI: paths hold squad ids and invite tokens, which don't belong in
+/// logs.
+fn request_span(request: &Request<Body>) -> tracing::Span {
+    let route = request
+        .extensions()
+        .get::<MatchedPath>()
+        .map_or("-", MatchedPath::as_str);
+    tracing::info_span!("request", method = %request.method(), route)
+}
+
+/// Logs each response with how long it took, as a warning when slow.
+fn log_response<B>(response: &Response<B>, latency: Duration, _: &tracing::Span) {
+    let status = response.status().as_u16();
+    let ms = u64::try_from(latency.as_millis()).unwrap_or(u64::MAX);
+    if latency >= SLOW_RESPONSE {
+        tracing::warn!(status, ms, "slow response");
+    } else {
+        tracing::info!(status, ms, "response");
+    }
+}
 
 /// Everything `start` needs, independent of how it was configured.
 pub struct Settings {
@@ -144,7 +171,9 @@ pub async fn start(
         limiter: Arc::new(limits::Limiter::new(settings.limits, settings.trust_proxy)),
     };
     let app = web::router(state).layer((
-        TraceLayer::new_for_http(),
+        TraceLayer::new_for_http()
+            .make_span_with(request_span)
+            .on_response(log_response),
         CompressionLayer::new(),
         TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, Duration::from_secs(30)),
     ));

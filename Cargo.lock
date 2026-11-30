@@ -3336,6 +3336,7 @@ dependencies = [
  "clap",
  "dotenvy",
  "httpdate",
+ "log",
  "mimalloc",
  "mime_guess",
  "reqwest",

@@ -230,11 +230,19 @@ fn rank(data: &Data, scope: Scope) -> Ranked {
 /// now: the stored ones if they're current (made by this [`VERSION`] from the same
 /// [`source`]), else ranked again and stored. Checking costs a few small reads; reading the
 /// data is the half second, and ranking every scope from it a few milliseconds more.
+#[tracing::instrument(skip_all, fields(%region))]
 async fn current(db: &SqlitePool, region: Region, now: i64) -> anyhow::Result<(Vec<Ranked>, bool)> {
     // Read before ranking: data stored meanwhile then makes the next check rank again.
     let source = source(db, region).await?;
-    let stored = db::ranking(db, region)
-        .await?
+    let stored = db::ranking(db, region).await?;
+    // Why it's ranked again, logged with how long that took.
+    let why = match &stored {
+        None => "none stored",
+        Some(s) if s.version != VERSION => "older version",
+        Some(s) if s.source != source => "data changed",
+        Some(_) => "unreadable",
+    };
+    let stored = stored
         .filter(|s| s.version == VERSION && s.source == source)
         .and_then(|s| match serde_json::from_str::<Vec<Ranked>>(&s.ranked) {
             Ok(ranked) if ranked.len() == Scope::all().len() => Some(ranked),
@@ -250,7 +258,9 @@ async fn current(db: &SqlitePool, region: Region, now: i64) -> anyhow::Result<(V
         }
         return Ok((ranked, false));
     }
+    let started = std::time::Instant::now();
     let data = read(db, region).await?;
+    let read_ms = started.elapsed().as_millis();
     let ranked: Vec<Ranked> = Scope::all().into_iter().map(|s| rank(&data, s)).collect();
     let ranking = db::StoredRanking {
         version: VERSION,
@@ -258,6 +268,12 @@ async fn current(db: &SqlitePool, region: Region, now: i64) -> anyhow::Result<(V
         ranked: serde_json::to_string(&ranked)?,
     };
     db::store_ranking(db, region, &ranking, now).await?;
+    tracing::info!(
+        why,
+        read_ms,
+        total_ms = started.elapsed().as_millis(),
+        "ranked the auction overview again"
+    );
     Ok((ranked, true))
 }
 

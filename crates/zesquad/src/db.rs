@@ -8,6 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::Context as _;
 use serde_json::Value;
+use sqlx::ConnectOptions as _;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
 use zesquad_core::access::{Role, Visibility};
 use zesquad_core::armory::{Documents, Endpoint, Profile};
@@ -18,6 +19,13 @@ use zesquad_core::refresh::{Status, is_due};
 use zesquad_core::sales;
 use zesquad_core::tags::Colour;
 use zesquad_core::{CharacterName, Region, SquadName, Tag};
+
+/// Statements taking longer than this are logged as warnings, with their SQL (sqlx's default
+/// is a second, too slow to notice what makes a page sluggish).
+const SLOW_STATEMENT: Duration = Duration::from_millis(100);
+/// Waiting longer than this for a pooled connection is logged as a warning: requests queueing
+/// behind each other or behind the syncs.
+const SLOW_ACQUIRE: Duration = Duration::from_millis(100);
 
 /// Opens (creating if needed) the database and applies the migrations. Squads from before
 /// squads had regions, with no characters to tell, get `default_region`.
@@ -34,8 +42,11 @@ pub async fn open(path: &Path, default_region: Region) -> anyhow::Result<SqliteP
         .create_if_missing(true)
         .journal_mode(SqliteJournalMode::Wal)
         .foreign_keys(true)
-        .busy_timeout(Duration::from_secs(5));
+        .busy_timeout(Duration::from_secs(5))
+        .log_slow_statements(log::LevelFilter::Warn, SLOW_STATEMENT);
     let pool = SqlitePoolOptions::new()
+        .acquire_slow_level(log::LevelFilter::Warn)
+        .acquire_slow_threshold(SLOW_ACQUIRE)
         .connect_with(options)
         .await
         .with_context(|| format!("opening {}", path.display()))?;
