@@ -2,6 +2,16 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.11.30.2
+
+### Features
+
+- **web**: Suggest matching a price rather than undercutting it ([0e9ee0c](https://github.com/tinnet/zesquad/commit/0e9ee0c3141110458f6db7382f7b67da34186ce2))
+
+### Fixes
+
+- Tell more cancelled auctions from sales, as forever sells newest first ([51f3cc9](https://github.com/tinnet/zesquad/commit/51f3cc9b097337530406033c3d686e375b398bc0))
+
 ## 2026.11.30.1
 
 ### Features
