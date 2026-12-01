@@ -25,8 +25,10 @@ use zesquad_core::{CharacterName, Region, SquadName, Tag};
 /// is a second, too slow to notice what makes a page sluggish).
 const SLOW_STATEMENT: Duration = Duration::from_millis(100);
 /// Waiting longer than this for a pooled connection is logged as a warning: requests queueing
-/// behind each other or behind the syncs.
-const SLOW_ACQUIRE: Duration = Duration::from_millis(100);
+/// behind each other or behind the syncs. Higher than [`SLOW_STATEMENT`]: the auctions page
+/// asks for every house's prices at once, more queries than connections, so short waits are
+/// normal there.
+const SLOW_ACQUIRE: Duration = Duration::from_millis(500);
 
 /// Opens (creating if needed) the database and applies the migrations. Squads from before
 /// squads had regions, with no characters to tell, get `default_region`.
