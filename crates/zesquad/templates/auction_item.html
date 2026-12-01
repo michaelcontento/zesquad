@@ -36,7 +36,7 @@
 
 <dl class="stats">
   {%- for s in stats %}
-  <div class="stat-tile"><dt>{{ s.label }}</dt><dd{% if !s.class.is_empty() %} class="{{ s.class }}"{% endif %}>{% if let Some(m) = s.money %}{% call coins(m) %}{% endcall %}{% else %}{{ s.text }}{% endif %}</dd></div>
+  <div class="stat-tile"><dt>{{ s.label }}</dt><dd{% if !s.class.is_empty() %} class="{{ s.class }}"{% endif %}>{% if let Some(m) = s.money %}{% call coins(m) %}{% endcall %}{% else %}{{ s.text }}{% endif %}</dd>{% if !s.note.is_empty() %}<dd class="note">{{ s.note }}</dd>{% endif %}</div>
   {%- endfor %}
 </dl>
 
@@ -220,22 +220,23 @@
 </section>
 {%- endif %}
 
-<h2 class="section">In every house now</h2>
+<h2 class="section">In every house</h2>
 <div class="table-wrap">
 <table class="data houses-now">
   <thead>
-    <tr><th>House</th><th class="num">Price now</th><th class="num">Lowest listing</th><th class="num">On sale</th></tr>
+    <tr><th>House</th><th class="num">Latest price</th><th class="num">Lowest listing</th><th class="num">On sale</th><th>Snapshot</th></tr>
   </thead>
   <tbody>
     {%- for h in houses %}
     <tr{% if h.on %} class="on"{% endif %}>
       <th scope="row"><a href="{{ h.href }}"{% if h.on %} aria-current="page"{% endif %}>{{ h.region }} <span class="faction-{{ h.faction }}">{{ h.label }}</span></a></th>
-      {%- if let Some((price, lowest, units)) = h.now %}
+      {%- if let Some((price, lowest, units, taken)) = h.now %}
       <td class="num">{% call coins(price) %}{% endcall %}</td>
       <td class="num">{% call coins(lowest) %}{% endcall %}</td>
       <td class="num">{{ units }}</td>
+      <td><span class="sub">{{ taken }}</span></td>
       {%- else %}
-      <td class="num" colspan="3"><span class="sub">not on sale</span></td>
+      <td class="num" colspan="4"><span class="sub">not on sale</span></td>
       {%- endif %}
     </tr>
     {%- endfor %}

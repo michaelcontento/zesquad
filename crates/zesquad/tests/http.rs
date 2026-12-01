@@ -4389,6 +4389,19 @@ async fn sales_are_estimated_from_auctions_gone_by_the_next_dump() {
     // What to list 2589 at: 12 at 10c, 5 at 11c (new), 5 at 12c and 1 at 50c are up; buyers
     // took 8 in six hours and went no dearer than 10c, so only matching that is offered.
     let (_, page) = app.get("/auctions/items/2589?region=eu&house=110").await;
+    // The latest price says when its snapshot was taken, on the page's clock (realm time
+    // here), and each house's row how long ago its was.
+    let tile = &page[page.find("<dt>Latest price</dt>").expect("a latest price")..];
+    let note = &tile[tile.find(r#"<dd class="note">"#).expect("its time")..];
+    let note = &note[r#"<dd class="note">"#.len()..note.find("</dd>").unwrap()];
+    let (clock_time, ago) = note.split_once(", ").expect("a time and how long ago");
+    let (clock, zone) = clock_time.split_once(' ').unwrap();
+    assert!(
+        clock.len() == 5 && clock.as_bytes()[2] == b':' && !zone.is_empty(),
+        "{note}"
+    );
+    assert!(ago.ends_with("ago") || ago == "just now", "{note}");
+    assert!(page.contains("<th>Snapshot</th>"), "{page}");
     let panel = &page[page.find(r#"<section class="panel selling">"#).unwrap()..];
     let panel = squash(&text_of(&panel[..panel.find("</section>").unwrap()]));
     assert!(
@@ -4494,7 +4507,7 @@ async fn the_selling_ladder_skips_to_picks_far_up_it() {
         "<h2>Typical price, units on sale and units sold</h2>",
         "<h2>Time of day</h2>",
         "<h2>Listing it</h2>",
-        "In every house now</h2>",
+        "In every house</h2>",
     ]
     .map(at);
     assert!(order.is_sorted(), "{order:?}");

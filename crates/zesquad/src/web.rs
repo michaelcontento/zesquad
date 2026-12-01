@@ -2576,6 +2576,8 @@ struct Stat {
     text: String,
     /// `up`, `down` or empty.
     class: &'static str,
+    /// Small print under it, such as when the figure is from; may be empty.
+    note: String,
 }
 
 /// The candles laid out, with what the page needs to draw them.
@@ -2690,8 +2692,9 @@ struct HouseNow {
     faction: &'static str,
     href: String,
     on: bool,
-    /// Its median, lowest listing and units on sale; `None` when none are.
-    now: Option<(Money, Money, u64)>,
+    /// Its median, lowest listing and units on sale in its latest snapshot, and how long
+    /// ago that was taken; `None` when none are on sale.
+    now: Option<(Money, Money, u64, String)>,
 }
 
 #[derive(Deserialize)]
@@ -2795,7 +2798,7 @@ async fn item_page(
     let houses: Vec<_> =
         futures_util::future::try_join_all(auctions::followed().map(|house| async move {
             let prices = db::item_now(pool, house.region, house.id, id).await?;
-            anyhow::Ok((house, prices.map(|(_, p)| p)))
+            anyhow::Ok((house, prices))
         }))
         .await?;
     // The house asked for, else in the region asked for (or the default) where most is on
@@ -2808,15 +2811,18 @@ async fn item_page(
             houses
                 .iter()
                 .filter(|(h, _)| h.region == region)
-                .max_by_key(|(_, p)| p.map_or(0, |p| p.quantity))
+                .max_by_key(|(_, p)| p.map_or(0, |(_, p)| p.quantity))
         })
         .map(|&(h, _)| h)
         .ok_or(AppError::NotFound)?;
-    let current = houses
+    let (taken, current) = houses
         .iter()
         .find(|(h, _)| *h == house)
-        .and_then(|(_, p)| *p);
+        .and_then(|(_, p)| *p)
+        .unzip();
     let clock = Clock::new(query.tz.as_deref(), &headers, house.region);
+    // When the snapshot the figures are from was taken, on the page's clock.
+    let taken = taken.map(|at| format!("{}, {}", clock.zone.time(at), ago(now - at)));
     let picked = clock.picked.as_ref();
 
     let since = res.start(now - res.span());
@@ -2856,7 +2862,7 @@ async fn item_page(
         wowhead: format!("{}{id}", zesquad_core::armory::WOWHEAD_ITEM),
         place: format!("{} · {}", house.region.name(), house.label()),
         filters: item_filters(id, house, res, &clock),
-        stats: item_stats(current, &history.readings, &sold, id),
+        stats: item_stats(current, taken, &history.readings, &sold, id),
         chart: item_chart(&candles, res),
         span: match res {
             Resolution::Hour => "the last 7 days, a candle an hour".to_owned(),
@@ -2868,24 +2874,38 @@ async fn item_page(
         hours,
         zone: clock.zone.name(),
         zone_guessed: clock.picked.is_none() && clock.browser.is_none(),
-        houses: houses
-            .into_iter()
-            .map(|(h, now)| HouseNow {
-                region: h.region.name(),
-                label: h.label(),
-                faction: h.faction.slug(),
-                href: item_href(id, h, res, picked),
-                on: h == house,
-                now: now.map(|p| {
-                    (
-                        Money::from_copper(p.median_price),
-                        Money::from_copper(p.min_price),
-                        p.quantity,
-                    )
-                }),
-            })
-            .collect(),
+        houses: houses_now(houses, id, house, res, picked, now),
     })
+}
+
+/// Each house's row of the item page's table, from its latest snapshot (`None` when the item
+/// isn't in it); `house` is the one shown.
+fn houses_now(
+    houses: Vec<(auctions::House, Option<(i64, auctions::ItemPrices)>)>,
+    id: u32,
+    house: auctions::House,
+    res: candles::Resolution,
+    picked: Option<&Zone>,
+    now: i64,
+) -> Vec<HouseNow> {
+    houses
+        .into_iter()
+        .map(|(h, latest)| HouseNow {
+            region: h.region.name(),
+            label: h.label(),
+            faction: h.faction.slug(),
+            href: item_href(id, h, res, picked),
+            on: h == house,
+            now: latest.map(|(at, p)| {
+                (
+                    Money::from_copper(p.median_price),
+                    Money::from_copper(p.min_price),
+                    p.quantity,
+                    ago(now - at),
+                )
+            }),
+        })
+        .collect()
 }
 
 /// An item's hours of the day on `zone`'s clock and what to list it at, both from the
@@ -3014,6 +3034,7 @@ fn zone_choices(
 /// The figures above the chart: the item in the house now, how it moved, how it sells.
 fn item_stats(
     now: Option<auctions::ItemPrices>,
+    taken: Option<String>,
     readings: &[candles::Reading],
     sold: &sales::Sales,
     item: u32,
@@ -3027,6 +3048,7 @@ fn item_stats(
             "–".to_owned()
         },
         class: "",
+        note: String::new(),
     };
     let last = readings.last();
     let change = |label, ago: i64| {
@@ -3041,12 +3063,14 @@ fn item_stats(
                     std::cmp::Ordering::Less => "down",
                     std::cmp::Ordering::Equal => "",
                 },
+                note: String::new(),
             },
             _ => Stat {
                 label,
                 money: None,
                 text: "–".to_owned(),
                 class: "",
+                note: String::new(),
             },
         }
     };
@@ -3058,8 +3082,10 @@ fn item_stats(
             .map_or(0, |s| s.sold);
         sales::per_day(units, sold.seconds).map_or_else(|| "–".to_owned(), sales::rate)
     });
+    let mut latest = money("Latest price", now.map(|p| p.median_price));
+    latest.note = taken.unwrap_or_default();
     vec![
-        money("Price now", now.map(|p| p.median_price)),
+        latest,
         money("Lowest listing", now.map(|p| p.min_price)),
         Stat {
             label: "On sale",
@@ -3076,6 +3102,7 @@ fn item_stats(
                 },
             ),
             class: "",
+            note: String::new(),
         },
         change("24 hours", auctions::DAY),
         change("7 days", 7 * auctions::DAY),
@@ -3084,6 +3111,7 @@ fn item_stats(
             money: None,
             text: per_day.map_or_else(|| "–".to_owned(), |n| format!("≈{n}")),
             class: "",
+            note: String::new(),
         },
     ]
 }

@@ -333,6 +333,7 @@ a.guild:hover { color: var(--text); }
 .stat-tile dd { margin: .1rem 0 0; font-size: 1.1rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 .stat-tile dd.up { color: var(--up); }
 .stat-tile dd.down { color: var(--danger); }
+.stat-tile dd.note { margin: .15rem 0 0; color: var(--muted); font-size: .75rem; font-weight: 400; }
 .panel.candles { padding: 1rem; }
 /* What to list it at: three prices, then what's on sale as a ladder. */
 .panel.selling { padding: 1rem; margin-top: 1rem; }

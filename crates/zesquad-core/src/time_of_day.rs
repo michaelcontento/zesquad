@@ -157,6 +157,18 @@ impl Zone {
         )
     }
 
+    /// `at` on this clock, with its abbreviation: `14:05 CET`.
+    #[must_use]
+    pub fn time(&self, at: i64) -> String {
+        let local = (at + self.offset(at)).rem_euclid(DAY);
+        format!(
+            "{:02}:{:02} {}",
+            local / HOUR,
+            local % HOUR / 60,
+            self.abbrev(at)
+        )
+    }
+
     /// The local day (days since the epoch, as if the local clock were UTC) and hour of `at`.
     #[must_use]
     pub fn day_hour(&self, at: i64) -> (i64, u32) {
@@ -770,6 +782,14 @@ mod tests {
         assert_eq!(india.day_hour(MONDAY + 3 * HOUR + 1_800), (day, 9));
         assert_eq!(india.next_hour(MONDAY), MONDAY + 1_800);
         assert_eq!(cet.next_hour(MONDAY + 60), MONDAY + HOUR);
+    }
+
+    #[test]
+    fn times_read_on_the_clock() {
+        let berlin = zone("Europe/Berlin");
+        assert_eq!(berlin.time(at(2026, 1, 15, 13) + 5 * 60), "14:05 CET");
+        assert_eq!(berlin.time(at(2026, 7, 15, 23)), "01:00 CEST");
+        assert_eq!(zone("Asia/Kolkata").time(at(2026, 1, 15, 0)), "05:30 IST");
     }
 
     #[test]
