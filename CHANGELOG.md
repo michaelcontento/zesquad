@@ -2,6 +2,12 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.12.01.6
+
+### Features
+
+- **web**: Stop showing item levels ([bc2499d](https://github.com/tinnet/zesquad/commit/bc2499dbf882ae3eb279cd9bc71a06a3eabcfc5f))
+
 ## 2026.12.01.5
 
 ### Features
