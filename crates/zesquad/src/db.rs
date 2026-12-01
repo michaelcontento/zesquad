@@ -2619,63 +2619,6 @@ pub async fn house_status(
     })
 }
 
-/// An item's typical price (each snapshot's median) over a stretch of time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PriceRange {
-    pub item: u32,
-    pub min: u64,
-    pub avg: u64,
-    pub max: u64,
-    /// Snapshots that had the item.
-    pub snapshots: u64,
-}
-
-/// The price ranges of `items` in a house's snapshots since `since`, for the items that were on
-/// sale. Looks each item up in each snapshot by key, so it stays quick with a week of data.
-///
-/// # Errors
-///
-/// On database errors.
-#[tracing::instrument(skip_all, fields(%region, house))]
-pub async fn price_ranges(
-    db: &SqlitePool,
-    region: Region,
-    house: u32,
-    items: &[u32],
-    since: i64,
-) -> anyhow::Result<Vec<PriceRange>> {
-    if items.is_empty() {
-        return Ok(Vec::new());
-    }
-    let items = serde_json::to_string(items)?;
-    let rows: Vec<(u32, i64, i64, i64, i64)> = sqlx::query_as(
-        "SELECT s.item, MIN(s.median_price), CAST(ROUND(AVG(s.median_price)) AS INTEGER),
-                MAX(s.median_price), COUNT(*)
-         FROM auction_snapshot_times t
-         JOIN auction_snapshots s
-           ON s.region = t.region AND s.house = t.house AND s.at = t.at
-          AND s.item IN (SELECT value FROM json_each(?))
-         WHERE t.region = ? AND t.house = ? AND t.at >= ?
-         GROUP BY s.item",
-    )
-    .bind(items)
-    .bind(region.as_str())
-    .bind(house)
-    .bind(since)
-    .fetch_all(db)
-    .await?;
-    Ok(rows
-        .into_iter()
-        .map(|(item, min, avg, max, snapshots)| PriceRange {
-            item,
-            min: uint(min),
-            avg: uint(avg),
-            max: uint(max),
-            snapshots: uint(snapshots),
-        })
-        .collect())
-}
-
 /// One snapshot's typical price (median) of an item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PricePoint {
@@ -2685,7 +2628,8 @@ pub struct PricePoint {
 }
 
 /// The median price of `items` in each of a house's snapshots since `since`, by item, then
-/// time. Looks each item up in each snapshot by key, like [`price_ranges`].
+/// time, for the items that were on sale. Looks each item up in each snapshot by key, so it
+/// stays quick with a week of data.
 ///
 /// # Errors
 ///
@@ -2745,7 +2689,7 @@ pub struct ItemHistory {
 
 /// `item`'s history in a house since `since`: snapshots as far back as they're kept,
 /// condensed days before that. Looks the item up by key in each day and each snapshot, like
-/// [`price_ranges`], rather than scanning every item.
+/// [`price_series`], rather than scanning every item.
 ///
 /// # Errors
 ///
@@ -3271,7 +3215,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn price_ranges_and_status_over_the_snapshots_kept() {
+    async fn price_series_and_status_over_the_snapshots_kept() {
         let (_dir, db) = temp_db().await;
         assert_eq!(
             house_status(&db, Region::Eu, 110).await.unwrap().snapshots,
@@ -3282,24 +3226,6 @@ mod tests {
                 .await
                 .unwrap();
         }
-        let ranges = price_ranges(&db, Region::Eu, 110, &[2589, 999], 0)
-            .await
-            .unwrap();
-        assert_eq!(
-            ranges,
-            [PriceRange {
-                item: 2589,
-                min: 10,
-                avg: 21,
-                max: 30,
-                snapshots: 3
-            }],
-            "items not on sale are left out"
-        );
-        let later = price_ranges(&db, Region::Eu, 110, &[2589], 200)
-            .await
-            .unwrap();
-        assert_eq!((later[0].min, later[0].snapshots), (23, 2));
         let series = price_series(&db, Region::Eu, 110, &[2589, 999], 200)
             .await
             .unwrap();
@@ -3316,10 +3242,18 @@ mod tests {
                     at: 300,
                     median: 23
                 },
-            ]
+            ],
+            "items not on sale are left out"
         );
         assert_eq!(
-            price_ranges(&db, Region::Eu, 111, &[2589], 0)
+            price_series(&db, Region::Eu, 110, &[2589], 0)
+                .await
+                .unwrap()
+                .len(),
+            3
+        );
+        assert_eq!(
+            price_series(&db, Region::Eu, 111, &[2589], 0)
                 .await
                 .unwrap(),
             []

@@ -203,9 +203,41 @@ pub fn quantile(values: &mut [u64], q: f64) -> Option<u64> {
     values.get((q * last as f64).floor() as usize).copied()
 }
 
+/// The lowest, average (rounded, halves up) and highest of some prices, and how many there
+/// were.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Range {
+    pub min: u64,
+    pub avg: u64,
+    pub max: u64,
+    pub count: u64,
+}
+
+/// The [`Range`] of `prices`; `None` when there are none.
+#[must_use]
+pub fn range(prices: impl IntoIterator<Item = u64>) -> Option<Range> {
+    let (mut min, mut max, mut sum, mut count) = (u64::MAX, 0, 0u128, 0u64);
+    for p in prices {
+        min = min.min(p);
+        max = max.max(p);
+        sum += u128::from(p);
+        count += 1;
+    }
+    let n = u128::from(count);
+    // At most `max`, so it fits.
+    let avg = u64::try_from(sum.checked_add(n / 2)?.checked_div(n)?).ok()?;
+    Some(Range {
+        min,
+        avg,
+        max,
+        count,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     fn steps() -> Vec<Step> {
         // 10 at 1s, 30 at 1s 10c, 100 at 1s 20c, 5 at 9g (wishful).
@@ -312,5 +344,32 @@ mod tests {
         assert_eq!(quantile(&mut [5, 1, 3, 2, 4], 0.9), Some(4));
         assert_eq!(quantile(&mut [5, 1, 3, 2, 4], 0.5), Some(3));
         assert_eq!(quantile(&mut [], 0.5), None);
+    }
+
+    #[test]
+    fn ranges_round_the_average() {
+        assert_eq!(
+            range([10, 30, 23]),
+            Some(Range {
+                min: 10,
+                avg: 21,
+                max: 30,
+                count: 3
+            })
+        );
+        assert_eq!(range([1, 2]).map(|r| r.avg), Some(2), "halves round up");
+        assert_eq!(range([u64::MAX, u64::MAX]).map(|r| r.avg), Some(u64::MAX));
+        assert_eq!(range([]), None);
+    }
+
+    proptest! {
+        #[test]
+        fn the_average_lies_between_the_ends(prices in prop::collection::vec(any::<u64>(), 1..50)) {
+            let r = range(prices.iter().copied()).unwrap();
+            prop_assert!(r.min <= r.avg && r.avg <= r.max);
+            prop_assert_eq!(r.count, prices.len() as u64);
+            prop_assert_eq!(Some(r.min), prices.iter().min().copied());
+            prop_assert_eq!(Some(r.max), prices.iter().max().copied());
+        }
     }
 }

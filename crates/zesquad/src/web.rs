@@ -23,6 +23,7 @@ use zesquad_core::discord::Webhook;
 use zesquad_core::guild::{self, Slug, Sort as GuildSort};
 use zesquad_core::items;
 use zesquad_core::market;
+use zesquad_core::pricing;
 use zesquad_core::recent::Recent;
 use zesquad_core::refresh::Status;
 use zesquad_core::roster::{self as order, Sort};
@@ -2378,7 +2379,6 @@ async fn auctions_page(
     for HousePrices {
         house,
         status,
-        ranges,
         series,
         sold,
     } in prices
@@ -2417,8 +2417,7 @@ async fn auctions_page(
         region.houses.push(house);
         for (row, &item) in region.rows.iter_mut().zip(&ids) {
             let window = (since, now);
-            row.cells
-                .push(price_cell(item, &ranges, &series, &sold, window));
+            row.cells.push(price_cell(item, &series, &sold, window));
         }
     }
     Ok(AuctionsPage {
@@ -2440,7 +2439,6 @@ async fn auctions_page(
 struct HousePrices {
     house: auctions::House,
     status: db::HouseStatus,
-    ranges: Vec<db::PriceRange>,
     series: Vec<db::PricePoint>,
     sold: sales::Sales,
 }
@@ -2460,26 +2458,23 @@ async fn house_prices(
             db::sales_since(db, region, id, Some(items), since).await
         }
     };
-    let (status, ranges, series, sold) = tokio::try_join!(
+    let (status, series, sold) = tokio::try_join!(
         db::house_status(db, region, id),
-        db::price_ranges(db, region, id, items, since),
         db::price_series(db, region, id, items, since),
         sold,
     )?;
     Ok(HousePrices {
         house,
         status,
-        ranges,
         series,
         sold,
     })
 }
 
-/// An item's cell in one house: its prices from `ranges` and `series` and its sales from
-/// `sold`, over `(since, now)`. `None` when it wasn't on sale.
+/// An item's cell in one house: its prices from `series` and its sales from `sold`, over
+/// `(since, now)`. `None` when it wasn't on sale.
 fn price_cell(
     item: u32,
-    ranges: &[db::PriceRange],
     series: &[db::PricePoint],
     sold: &sales::Sales,
     (since, now): (i64, i64),
@@ -2499,7 +2494,7 @@ fn price_cell(
             sales::per_day(units, sold.seconds).map(sales::rate)
         })
         .flatten();
-    let r = ranges.iter().find(|r| r.item == item)?;
+    let r = pricing::range(points.iter().map(|&(_, median)| median))?;
     let &(_, latest) = points.last()?;
     Some(PriceCell {
         now: Money::from_copper(latest),
@@ -2510,7 +2505,7 @@ fn price_cell(
             auctions::money(r.avg),
             auctions::money(r.min),
             auctions::money(r.max),
-            r.snapshots,
+            r.count,
             per_day
                 .as_ref()
                 .map_or_else(String::new, |n| format!(", about {n} sold a day")),
@@ -3123,7 +3118,6 @@ fn selling(
     vendor: Option<u64>,
     now: i64,
 ) -> Option<Selling> {
-    use zesquad_core::pricing;
     let (taken, packed) = listed?;
     let listings = zstd::stream::decode_all(packed.as_slice())
         .ok()
