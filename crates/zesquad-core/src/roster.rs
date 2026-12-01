@@ -2,26 +2,18 @@
 
 use std::cmp::Ordering;
 
-/// How the roster is ordered. `Added` (the order characters joined) is the default and is
-/// left out of links.
+/// How the roster is ordered. `Level` is the default and is left out of links. There's no
+/// item level sort: the Armory stopped giving item levels (see `docs/battlenet-api.md`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Sort {
     #[default]
-    Added,
-    Name,
     Level,
-    ItemLevel,
+    Name,
     LastPlayed,
 }
 
 impl Sort {
-    pub const ALL: [Self; 5] = [
-        Self::Added,
-        Self::Name,
-        Self::Level,
-        Self::ItemLevel,
-        Self::LastPlayed,
-    ];
+    pub const ALL: [Self; 3] = [Self::Level, Self::Name, Self::LastPlayed];
 
     /// From a query or form value; anything unknown is the default, so an old or mangled link
     /// still opens the squad.
@@ -37,10 +29,8 @@ impl Sort {
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Added => "added",
             Self::Name => "name",
             Self::Level => "level",
-            Self::ItemLevel => "item-level",
             Self::LastPlayed => "last-played",
         }
     }
@@ -49,18 +39,16 @@ impl Sort {
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
-            Self::Added => "added",
             Self::Name => "name",
             Self::Level => "level",
-            Self::ItemLevel => "item level",
             Self::LastPlayed => "last played",
         }
     }
 
     /// Orders `a` before `b`. Numbers go highest (or most recent) first, and characters the
-    /// Armory hasn't told us the number for go last. Item level ties, including characters
-    /// without one, go by level, and level ties by item level. Then ties go by name, then by when they were added, so the
-    /// order never depends on how the list came in.
+    /// Armory hasn't told us the number for go last. Level ties go by item level where it's
+    /// known, then by name, then by when they were added, so the order never depends on how
+    /// the list came in.
     #[must_use]
     pub fn compare(self, a: &Entry, b: &Entry) -> Ordering {
         let by_name = || a.name.cmp(&b.name).then(a.added.cmp(&b.added));
@@ -71,13 +59,9 @@ impl Sort {
             (None, None) => Ordering::Equal,
         };
         match self {
-            Self::Added => a.added.cmp(&b.added),
             Self::Name => by_name(),
             Self::Level => highest_first(a.level, b.level)
                 .then(highest_first(a.item_level, b.item_level))
-                .then_with(by_name),
-            Self::ItemLevel => highest_first(a.item_level, b.item_level)
-                .then(highest_first(a.level, b.level))
                 .then_with(by_name),
             Self::LastPlayed => highest_first(a.last_played, b.last_played).then_with(by_name),
         }
@@ -167,9 +151,11 @@ mod tests {
         for sort in Sort::ALL {
             assert_eq!(Sort::parse(Some(sort.as_str())), sort);
         }
-        assert_eq!(Sort::parse(None), Sort::Added);
-        assert_eq!(Sort::parse(Some("LEVEL")), Sort::Added);
-        assert_eq!(Sort::parse(Some("<x>")), Sort::Added);
+        assert_eq!(Sort::parse(None), Sort::Level);
+        assert_eq!(Sort::parse(Some("NAME")), Sort::Level);
+        assert_eq!(Sort::parse(Some("<x>")), Sort::Level);
+        // Links from when the order characters were added was a sort.
+        assert_eq!(Sort::parse(Some("added")), Sort::Level);
     }
 
     #[test]
@@ -185,33 +171,17 @@ mod tests {
             ["bram", "aida", "cora", "abel"]
         );
         assert_eq!(
-            sorted(Sort::Name, entries.clone()),
+            sorted(Sort::Name, entries),
             ["abel", "aida", "bram", "cora"]
-        );
-        assert_eq!(
-            sorted(Sort::Added, entries),
-            ["cora", "abel", "bram", "aida"]
         );
     }
 
     #[test]
-    fn level_and_item_level_break_each_others_ties() {
+    fn level_ties_go_by_item_level_where_known() {
         let with = |added, name: &str, level, item_level| Entry {
             item_level,
             ..entry(added, name, level)
         };
-        let entries = vec![
-            with(0, "abel", Some(14), None),
-            with(1, "bram", Some(60), None),
-            with(2, "cora", Some(20), Some(18)),
-            with(3, "dana", Some(30), Some(18)),
-            with(4, "eda", None, None),
-            with(5, "finn", Some(10), Some(25)),
-        ];
-        assert_eq!(
-            sorted(Sort::ItemLevel, entries),
-            ["finn", "dana", "cora", "bram", "abel", "eda"]
-        );
         let entries = vec![
             with(0, "abel", Some(60), None),
             with(1, "bram", Some(60), Some(40)),

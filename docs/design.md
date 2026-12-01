@@ -332,10 +332,10 @@ the Armory also gives is shown once, as automatic, and comes back as a typed one
 character loses the automatic tag. Since tags aren't all in the database, the roster filters
 by tag after loading the squad.
 
-The roster can be sorted (`?sort=` name, level, item level or last played; `zesquad_core::roster`)
-after filtering: numbers highest first, characters without one last, ties by name (item level
-ties go by level first, and level ties by item level). Without a
-sort it's the order characters were added. A line above it counts the members shown, how many
+The roster can be sorted (`?sort=` level, name or last played; `zesquad_core::roster`) after
+filtering: numbers highest first, characters without one last, ties by name (level ties by
+item level first, where the Armory still gives one). Level is the default; there's no item
+level sort since item levels went missing (see `battlenet-api.md`). A line above it counts the members shown, how many
 share the highest level, and the factions. Every roster form posts the filter and sort it came
 from, so the page comes back the same.
 

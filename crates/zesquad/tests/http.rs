@@ -2183,22 +2183,29 @@ async fn the_roster_sorts_and_sums_up() {
     app.wait_for(&squad, "Night Elf").await;
     app.wait_for(&squad, "Not on the Armory").await;
 
+    // By level unless asked otherwise: characters with a level first, then by name.
     let (_, page) = app.get(&squad).await;
-    assert_eq!(member_names(&page), ["Zora", "Aldric", "Bryn"], "{page}");
+    assert_eq!(member_names(&page), ["Aldric", "Bryn", "Zora"], "{page}");
+    assert!(page.contains("aria-current=\"true\">level<"), "{page}");
+    assert!(!page.contains(">added<"), "{page}");
     assert!(
         page.contains("3 characters · 1 at level 26 · 1 Alliance"),
         "{page}"
     );
-    // The level sort puts characters with a level first, then by name.
-    let (_, page) = app.get(&format!("{squad}?sort=level")).await;
-    assert_eq!(member_names(&page), ["Aldric", "Bryn", "Zora"], "{page}");
-    assert!(page.contains("aria-current=\"true\">level<"), "{page}");
     let (_, page) = app.get(&format!("{squad}?sort=name")).await;
     assert_eq!(member_names(&page), ["Aldric", "Bryn", "Zora"]);
-    // An unknown sort is the default rather than an error.
-    let (status, page) = app.get(&format!("{squad}?sort=nonsense")).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(member_names(&page), ["Zora", "Aldric", "Bryn"]);
+    let (_, page) = app.get(&format!("{squad}?sort=last-played")).await;
+    assert!(
+        page.contains("aria-current=\"true\">last played<"),
+        "{page}"
+    );
+    // An unknown sort, or the one there used to be, is the default rather than an error.
+    assert!(!page.contains(">item level<"), "{page}");
+    for old in ["nonsense", "added", "item-level"] {
+        let (status, page) = app.get(&format!("{squad}?sort={old}")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(member_names(&page), ["Aldric", "Bryn", "Zora"]);
+    }
 
     // Filter and sort together: the summary counts what's shown, links keep both.
     let (_, page) = app.get(&format!("{squad}?tag=raid&sort=name")).await;
@@ -2206,10 +2213,6 @@ async fn the_roster_sorts_and_sums_up() {
     assert!(page.contains("2 of 3 characters"), "{page}");
     assert!(
         page.contains(&format!("href=\"{squad}?sort=name\"")),
-        "{page}"
-    );
-    assert!(
-        page.contains(&format!("href=\"{squad}?tag=raid&#38;sort=level\"")),
         "{page}"
     );
     assert!(
