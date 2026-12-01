@@ -2,6 +2,21 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.12.01.5
+
+### Features
+
+- **web**: Sort squads by level unless asked otherwise ([d724434](https://github.com/tinnet/zesquad/commit/d72443491b69a20e4ba3e99ebfbda661d441b83c))
+- **web**: Open an item from the overview on what its row was about ([b5f5d9b](https://github.com/tinnet/zesquad/commit/b5f5d9b32cea71295d5bed85442e3b47cce24b63))
+
+### Fixes
+
+- **web**: Put the item page's search box above the item ([fcb7a48](https://github.com/tinnet/zesquad/commit/fcb7a4887854c2f720f44d8558895a3d27f8d882))
+
+### Documentation
+
+- Note item levels are still missing a week on ([5d2f5aa](https://github.com/tinnet/zesquad/commit/5d2f5aa28c017c9b3d997c0bb3900104b192f416))
+
 ## 2026.12.01.4
 
 ### Features
