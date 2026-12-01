@@ -2,6 +2,12 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.12.01.3
+
+### Features
+
+- **web**: Say when an item's latest price was taken ([ef149bd](https://github.com/tinnet/zesquad/commit/ef149bd6570ea01558d5a9935b89ac056e93f9f7))
+
 ## 2026.12.01.2
 
 ### Features
