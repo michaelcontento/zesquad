@@ -56,7 +56,7 @@
       {%- endfor %}
       <line x1="0" x2="{{ ch.size.plot_w }}" y1="{{ ch.size.bottom() }}" y2="{{ ch.size.bottom() }}"/>
       {%- for t in ch.c.times %}
-      <text x="{{ t.pos }}" y="{{ ch.size.bottom() }}" dy="16" text-anchor="middle">{{ t.label }}</text>
+      <text x="{{ t.pos }}" y="{{ ch.size.bottom() }}" dy="16" text-anchor="{{ t.anchor(*ch.size.plot_w) }}">{{ t.label }}</text>
       {%- endfor %}
       <line x1="0" x2="{{ ch.size.plot_w }}" y1="{{ ch.size.supply_bottom() }}" y2="{{ ch.size.supply_bottom() }}"/>
       <text x="{{ ch.label_x }}" y="{{ ch.size.supply_top() }}" dy="9">{{ ch.c.most_on_sale }} on sale</text>
@@ -105,7 +105,7 @@
       <line class="zero" x1="0" x2="{{ hc.size.plot_w }}" y1="{{ b.zero }}" y2="{{ b.zero }}"/>
       <line x1="0" x2="{{ hc.size.plot_w }}" y1="{{ hc.size.bottom() }}" y2="{{ hc.size.bottom() }}"/>
       {%- for t in b.hours %}
-      <text x="{{ t.pos }}" y="{{ hc.size.bottom() }}" dy="16" text-anchor="middle">{{ t.label }}</text>
+      <text x="{{ t.pos }}" y="{{ hc.size.bottom() }}" dy="16" text-anchor="{{ t.anchor(*hc.size.plot_w) }}">{{ t.label }}</text>
       {%- endfor %}
       {%- if b.most_sold > 0.0 %}
       <text x="{{ hc.label_x }}" y="{{ hc.size.sold_top() }}" dy="9">{{ "{:.1}"|format(b.most_sold) }} sold/h</text>

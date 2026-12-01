@@ -169,6 +169,25 @@ pub struct Tick {
     pub label: String,
 }
 
+/// How close to a chart's end a label along its bottom is held inside it: about half the
+/// widest one (`Tue 19:00`), in the chart's pixels.
+const LABEL_HALF: f64 = 30.0;
+
+impl Tick {
+    /// The SVG `text-anchor` for this tick's label along the bottom of a chart `width` wide:
+    /// centred under it, but flush with an end it would stick out of.
+    #[must_use]
+    pub fn anchor(&self, width: f64) -> &'static str {
+        if self.pos < LABEL_HALF {
+            "start"
+        } else if self.pos > width - LABEL_HALF {
+            "end"
+        } else {
+            "middle"
+        }
+    }
+}
+
 /// A candle laid out: its slot across the chart, the body and wick in the price pane and the
 /// bar in the volume pane, in pixels from the top left. (Units on sale are one line,
 /// [`Chart::supply`].)
@@ -565,6 +584,17 @@ mod tests {
         );
         assert_eq!(chart.times[0].label, "4 Oct");
         assert_eq!(super::chart(&[], Resolution::Day, size), None);
+    }
+
+    #[test]
+    fn labels_at_the_ends_stay_inside() {
+        let at = |pos| Tick {
+            pos,
+            label: "Tue 19:00".into(),
+        };
+        assert_eq!(at(4.0).anchor(720.0), "start");
+        assert_eq!(at(360.0).anchor(720.0), "middle");
+        assert_eq!(at(710.0).anchor(720.0), "end");
     }
 
     proptest! {

@@ -3551,6 +3551,13 @@ async fn an_item_has_a_page_with_its_price_as_candles() {
     let hourly = candles(&page);
     // Units on sale have a pane of their own, up to the most at one candle.
     assert!(page.contains(">30 on sale</text>"), "{page}");
+    // The first time along the bottom starts at the chart's edge rather than sticking out.
+    let chart = &page[page.find(r#"<svg class="candle-chart""#).unwrap()..];
+    let first_time = &chart[chart.find(r#"dy="16" text-anchor=""#).unwrap()..];
+    assert!(
+        first_time.starts_with(r#"dy="16" text-anchor="start""#),
+        "{chart}"
+    );
     assert_eq!(hourly.len(), 24);
     assert!(
         hourly[12].contains("open 1s · high 4s 50c · low 1s · close 4s 50c"),
