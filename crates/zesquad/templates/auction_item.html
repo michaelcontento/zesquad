@@ -15,6 +15,17 @@
 {%- for (k, v) in head.keep %}
 <input type="hidden" form="item-search" name="{{ k }}" value="{{ v }}">
 {%- endfor %}
+
+<section class="item-head">
+  <img class="item-icon big{% if !head.quality.is_empty() %} q-{{ head.quality }}{% endif %}" src="{{ head.icon }}" width="40" height="40" alt="">
+  <div class="grow">
+    <h1{% if !head.quality.is_empty() %} class="q-{{ head.quality }}"{% endif %}>{{ head.name }}</h1>
+    <p class="line sub">{{ head.place }}
+      {%- if let Some(v) = head.vendor %} · vendor {% call coins(v) %}{% endcall %}{% endif %}
+      · <a href="{{ head.wowhead }}" target="_blank" rel="external noopener">Wowhead<span aria-hidden="true"> ↗</span></a></p>
+  </div>
+</section>
+
 <div class="overview-filters">
   {%- for f in filters %}
   <nav class="segmented" aria-label="{{ f.label }}">

@@ -336,7 +336,7 @@ a.guild:hover { color: var(--text); }
 .data td.down { color: var(--danger); font-weight: 600; }
 
 /* An item's page: its name, figures, a candle chart of its price and what's on sale where. */
-.item-head { display: flex; gap: .9rem; align-items: center; margin: .5rem 0 1rem; }
+.item-head { display: flex; gap: .9rem; align-items: center; margin: 1.25rem 0 1rem; }
 .item-head h1 { margin: 0; line-height: 1.2; }
 .item-head .line.sub a { color: var(--muted); }
 .item-icon.big { width: 40px; height: 40px; border-width: 2px; border-radius: 6px; }

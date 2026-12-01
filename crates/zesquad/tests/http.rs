@@ -3363,13 +3363,21 @@ async fn items_can_be_searched_from_an_item_page() {
         assert!(page.contains(&field), "{field}");
     }
     assert!(page.contains("Typical price"));
+    // The box comes first, then the item, its head in the part a search swaps.
+    let view = &page[page.find(r#"<div id="item-view">"#).unwrap()..];
+    assert!(
+        page.find(r#"id="item-search""#).unwrap() < page.find(r#"<div id="item-view">"#).unwrap()
+    );
+    assert!(view.contains(r#"<section class="item-head">"#));
 
-    // A search shows what it found in place of the item, under the item's head, still on its
-    // house, and with the same results as the auction page's.
+    // A search shows what it found in place of the item, its head too, right under the box;
+    // the crumbs still say where it was. Still on its house, and the auction page's results.
     let (status, page) = app.get(&format!("{item}&q=ITEM")).await;
     assert_eq!(status, StatusCode::OK);
     let view = &page[page.find(r#"<div id="item-view">"#).unwrap()..];
-    assert!(page.contains("<h1 class=\"q-common\">Light Leather</h1>"));
+    assert!(page.contains("› Light Leather</p>"));
+    assert!(!page.contains("<h1"), "{page}");
+    assert!(page.find(r#"id="item-search""#).unwrap() < page.find("Items matching").unwrap());
     assert!(page.contains(r#"name="q" value="ITEM""#));
     assert!(view.contains("Items matching “ITEM”"), "{view}");
     assert!(view.contains("Made-up Item 2589"));
