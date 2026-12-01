@@ -43,8 +43,9 @@ give the copper away.
 - Two paces landing on the same step show once.
 - **A vendor paying as much** is said: listing below what a vendor pays only costs the deposit.
 
-Under the prices, the ladder's cheapest steps (down to the dearest pick and a few more), with
-how long buyers take to reach each and which pick joins it.
+Under the prices, the ladder: its ten cheapest steps, then only the picks' steps, with a line
+for each run left out between them (its units and prices), so a pick far up the ladder still
+shows. Each step says how long buyers take to reach it and which pick joins it.
 
 ## What it can't know
 

@@ -203,6 +203,46 @@ pub fn quantile(values: &mut [u64], q: f64) -> Option<u64> {
     values.get((q * last as f64).floor() as usize).copied()
 }
 
+/// A row of the ladder as shown: a step, or a run of steps left out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shown {
+    /// The step at this index.
+    Step(usize),
+    /// The steps `from..to`, left out.
+    Gap { from: usize, to: usize },
+}
+
+/// Which of `len` steps to show: the first `head`, then only the `picked` ones (by index),
+/// with a gap for each run left out between them. A run of one is shown rather than a gap
+/// for it. The steps after the last one shown aren't included.
+#[must_use]
+pub fn shown(len: usize, head: usize, picked: &[usize]) -> Vec<Shown> {
+    let mut keep = vec![false; len];
+    for i in (0..head.min(len)).chain(picked.iter().copied().filter(|&i| i < len)) {
+        keep[i] = true;
+    }
+    for i in 1..len.saturating_sub(1) {
+        if keep[i - 1] && !keep[i] && keep[i + 1] {
+            keep[i] = true;
+        }
+    }
+    let mut out = Vec::new();
+    let mut gap_from = None;
+    for (i, &k) in keep.iter().enumerate() {
+        match (k, gap_from) {
+            (true, Some(from)) => {
+                out.push(Shown::Gap { from, to: i });
+                gap_from = None;
+                out.push(Shown::Step(i));
+            }
+            (true, None) => out.push(Shown::Step(i)),
+            (false, None) => gap_from = Some(i),
+            (false, Some(_)) => {}
+        }
+    }
+    out
+}
+
 /// The lowest, average (rounded, halves up) and highest of some prices, and how many there
 /// were.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -370,6 +410,61 @@ mod tests {
             prop_assert_eq!(r.count, prices.len() as u64);
             prop_assert_eq!(Some(r.min), prices.iter().min().copied());
             prop_assert_eq!(Some(r.max), prices.iter().max().copied());
+        }
+    }
+
+    #[test]
+    fn the_ladder_shows_its_head_then_the_picks_across_gaps() {
+        use Shown::{Gap, Step};
+        // Picks within the head: just the head.
+        assert_eq!(shown(20, 3, &[1]), [Step(0), Step(1), Step(2)]);
+        // Fewer steps than the head.
+        assert_eq!(shown(2, 3, &[]), [Step(0), Step(1)]);
+        // Picks past it, across gaps; nothing after the last pick.
+        assert_eq!(
+            shown(20, 3, &[0, 6, 12]),
+            [
+                Step(0),
+                Step(1),
+                Step(2),
+                Gap { from: 3, to: 6 },
+                Step(6),
+                Gap { from: 7, to: 12 },
+                Step(12),
+            ]
+        );
+        // A gap of one is shown instead.
+        assert_eq!(
+            shown(20, 3, &[4]),
+            [Step(0), Step(1), Step(2), Step(3), Step(4)]
+        );
+        // Right after the head, or picked twice: no gap.
+        assert_eq!(shown(20, 3, &[3, 3]), [Step(0), Step(1), Step(2), Step(3)]);
+        assert_eq!(shown(0, 3, &[0]), []);
+    }
+
+    proptest! {
+        #[test]
+        fn every_step_up_to_the_last_shown_is_shown_or_in_a_gap(
+            len in 0usize..40,
+            head in 0usize..12,
+            picked in prop::collection::vec(0usize..45, 0..4),
+        ) {
+            let rows = shown(len, head, &picked);
+            let mut next = 0;
+            for (n, row) in rows.iter().enumerate() {
+                match *row {
+                    Shown::Step(i) => { prop_assert_eq!(i, next); next += 1; }
+                    Shown::Gap { from, to } => {
+                        prop_assert_eq!(from, next);
+                        prop_assert!(to - from >= 2, "gaps of one are shown");
+                        prop_assert!(matches!(rows.get(n + 1), Some(Shown::Step(_))));
+                        next = to;
+                    }
+                }
+            }
+            let last = picked.iter().copied().filter(|&i| i < len).max();
+            prop_assert_eq!(next, head.min(len).max(last.map_or(0, |i| i + 1)));
         }
     }
 }

@@ -58,8 +58,13 @@
     <caption>On sale now, cheapest first (listed {{ sl.taken }})</caption>
     <thead><tr><th class="num">Price</th><th class="num">Units</th><th class="num">Cheaper</th><th>Buyers reach it</th><th></th></tr></thead>
     <tbody>
-      {%- for r in sl.rows %}
+      {%- for line in sl.rows %}
+      {%- match line %}
+      {%- when LadderLine::Step(r) %}
       <tr{% if !r.picks.is_empty() %} class="picked"{% endif %}><td class="num">{% call coins(r.money) %}{% endcall %}</td><td class="num">{{ r.units }}</td><td class="num">{{ r.below }}</td><td>{{ r.wait }}</td><td>{% if !r.picks.is_empty() %}← {{ r.picks }}{% endif %}</td></tr>
+      {%- when LadderLine::Gap { units, from, to } %}
+      <tr class="more gap"><td colspan="5">… {{ units }} more, {% call coins(from) %}{% endcall %} to {% call coins(to) %}{% endcall %}</td></tr>
+      {%- endmatch %}
       {%- endfor %}
       {%- if sl.more > 0 %}
       <tr class="more"><td colspan="5">and {{ sl.more }} more, dearer</td></tr>

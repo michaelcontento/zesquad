@@ -2595,7 +2595,7 @@ struct ItemChart {
 /// what's on sale now as a ladder.
 struct Selling {
     picks: Vec<Pick>,
-    rows: Vec<LadderRow>,
+    rows: Vec<LadderLine>,
     /// Units on sale dearer than the rows shown.
     more: u64,
     /// Units bought a day, as estimated; `None` when too little was compared.
@@ -2649,9 +2649,19 @@ struct LadderRow {
     picks: String,
 }
 
-/// Rows of the ladder shown at least, and at most.
-const LADDER_MIN: usize = 8;
-const LADDER_MAX: usize = 14;
+/// A line of the ladder: a step, or the steps left out between two shown.
+enum LadderLine {
+    Step(LadderRow),
+    Gap {
+        /// Units on sale in the steps left out.
+        units: u64,
+        from: Money,
+        to: Money,
+    },
+}
+
+/// Rows of the ladder always shown; past them, only the picks' steps, with gaps between.
+const LADDER_HEAD: usize = 10;
 
 /// An item's hours of the day laid out: the band chart and the heatmap, with their
 /// tooltips.
@@ -3143,35 +3153,46 @@ fn selling(
         vendor,
     };
     let picks = pricing::suggest(&steps, market);
-    // Down to the dearest pick's step, and a few more for context.
-    let last_pick = picks
+    // The first steps, then only the picks', so a pick far up the ladder still shows.
+    let pick_steps: Vec<usize> = picks
         .iter()
         .filter_map(|p| steps.iter().position(|s| s.price == p.price))
-        .max()
-        .unwrap_or(0);
-    let shown = (last_pick + 3)
-        .clamp(LADDER_MIN, LADDER_MAX)
-        .min(steps.len());
+        .collect();
+    let shown = pricing::shown(steps.len(), LADDER_HEAD, &pick_steps);
+    let after = shown.last().map_or(0, |row| match *row {
+        pricing::Shown::Step(i) => i + 1,
+        pricing::Shown::Gap { to, .. } => to,
+    });
     #[allow(clippy::cast_precision_loss)] // units, far below 2^52
-    let rows = steps[..shown]
+    let rows = shown
         .iter()
-        .map(|s| LadderRow {
-            money: Money::from_copper(s.price),
-            units: s.units,
-            below: s.below,
-            wait: per_hour.map_or_else(String::new, |r| {
-                if s.below == 0 {
-                    "first in line".to_owned()
-                } else {
-                    pricing::wait(s.below as f64 / r)
-                }
-            }),
-            picks: picks
-                .iter()
-                .filter(|p| p.price == s.price)
-                .map(|p| p.pace.label())
-                .collect::<Vec<_>>()
-                .join(", "),
+        .map(|row| match *row {
+            pricing::Shown::Gap { from, to } => LadderLine::Gap {
+                units: steps[from..to].iter().map(|s| s.units).sum(),
+                from: Money::from_copper(steps[from].price),
+                to: Money::from_copper(steps[to - 1].price),
+            },
+            pricing::Shown::Step(i) => {
+                let s = &steps[i];
+                LadderLine::Step(LadderRow {
+                    money: Money::from_copper(s.price),
+                    units: s.units,
+                    below: s.below,
+                    wait: per_hour.map_or_else(String::new, |r| {
+                        if s.below == 0 {
+                            "first in line".to_owned()
+                        } else {
+                            pricing::wait(s.below as f64 / r)
+                        }
+                    }),
+                    picks: picks
+                        .iter()
+                        .filter(|p| p.price == s.price)
+                        .map(|p| p.pace.label())
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                })
+            }
         })
         .collect();
     Some(Selling {
@@ -3184,7 +3205,7 @@ fn selling(
                 vendor_better: p.vendor_better,
             })
             .collect(),
-        more: steps[shown..].iter().map(|s| s.units).sum(),
+        more: steps[after..].iter().map(|s| s.units).sum(),
         rows,
         per_day: per_hour.map(|r| sales::rate(r * 24.0)),
         taken: ago(now - taken),
