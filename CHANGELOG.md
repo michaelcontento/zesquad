@@ -2,6 +2,14 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.12.01.7
+
+### Fixes
+
+- **core**: Say "±0%" for a price that barely moved ([b795407](https://github.com/tinnet/zesquad/commit/b7954073b8652bb451dc5051681fbcce5377ca94))
+- **web**: Line the squad lists up with the search box ([44e2fc3](https://github.com/tinnet/zesquad/commit/44e2fc3ace256902c04113cb83a391e760822f31))
+- **web**: Keep the charts' first and last time labels inside them ([bd51c55](https://github.com/tinnet/zesquad/commit/bd51c5557d0be273a5b7ece77036aa7892c58ba4))
+
 ## 2026.12.01.6
 
 ### Features
