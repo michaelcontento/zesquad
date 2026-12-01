@@ -40,72 +40,6 @@
   {%- endfor %}
 </dl>
 
-<section class="panel selling">
-  <h2>Listing it</h2>
-  {%- if let Some(sl) = selling %}
-  <div class="picks">
-    {%- for p in sl.picks %}
-    <div class="pick">
-      <p class="pace">{{ p.label }}</p>
-      <p class="price">{% call coins(p.money) %}{% endcall %}</p>
-      <p class="why">{{ p.why }}{% if p.vendor_better %} <strong>A vendor pays as much: sell it there.</strong>{% endif %}</p>
-    </div>
-    {%- endfor %}
-  </div>
-  <p class="hint">Buyers take the cheapest first and, at one price, the newest first: matching a price puts you at its front, so there's no need to undercut by a copper. A listing sells once the units under it are bought{% if let Some(d) = sl.per_day %}: about {{ d }} a day here over the last two weeks{% endif %}. That's the best case: others list under or alongside you meanwhile, and go ahead. Fast waits behind up to an hour of buying, typical up to eight hours, patient up to a day, never dearer than buyers have paid in most hours.</p>
-  <div class="table-wrap">
-  <table class="data ladder">
-    <caption>On sale now, cheapest first (listed {{ sl.taken }})</caption>
-    <thead><tr><th class="num">Price</th><th class="num">Units</th><th class="num">Cheaper</th><th>Buyers reach it</th><th></th></tr></thead>
-    <tbody>
-      {%- for line in sl.rows %}
-      {%- match line %}
-      {%- when LadderLine::Step(r) %}
-      <tr{% if !r.picks.is_empty() %} class="picked"{% endif %}><td class="num">{% call coins(r.money) %}{% endcall %}</td><td class="num">{{ r.units }}</td><td class="num">{{ r.below }}</td><td>{{ r.wait }}</td><td>{% if !r.picks.is_empty() %}← {{ r.picks }}{% endif %}</td></tr>
-      {%- when LadderLine::Gap { units, from, to } %}
-      <tr class="more gap"><td colspan="5">… {{ units }} more, {% call coins(from) %}{% endcall %} to {% call coins(to) %}{% endcall %}</td></tr>
-      {%- endmatch %}
-      {%- endfor %}
-      {%- if sl.more > 0 %}
-      <tr class="more"><td colspan="5">and {{ sl.more }} more, dearer</td></tr>
-      {%- endif %}
-    </tbody>
-  </table>
-  </div>
-  {%- else %}
-  <p class="empty">Not on sale in this house now, so nothing to price against.</p>
-  {%- endif %}
-</section>
-
-{%- if let Some(c) = crafting %}
-<section class="panel crafting">
-  <h2>Crafting it</h2>
-  <p class="line sub">{{ c.skill }}{% if c.makes > 1 %} · makes {{ c.makes }}{% endif %}</p>
-  <div class="table-wrap">
-  <table class="data reagents">
-    <thead><tr><th>Reagent</th><th class="num">Count</th><th class="num">Each</th><th class="num">Total</th></tr></thead>
-    <tbody>
-      {%- for r in c.rows %}
-      <tr>
-        <th scope="row"><span class="item"><img class="item-icon{% if !r.quality.is_empty() %} q-{{ r.quality }}{% endif %}" src="{{ r.icon }}" width="18" height="18" alt="" loading="lazy"><span class="item-text"><a href="{{ r.href }}"{% if !r.quality.is_empty() %} class="q-{{ r.quality }}"{% endif %}>{{ r.name }}</a><span class="sub">{{ r.from }}</span></span></span></th>
-        <td class="num">{{ r.count }}</td>
-        <td class="num">{% if let Some(m) = r.each %}{% call coins(m) %}{% endcall %}{% else %}not on sale{% endif %}</td>
-        <td class="num">{% if let Some(m) = r.total %}{% call coins(m) %}{% endcall %}{% endif %}</td>
-      </tr>
-      {%- endfor %}
-    </tbody>
-    <tfoot>
-      <tr><th scope="row" colspan="3">Reagents</th><td class="num">{% if let Some(m) = c.cost %}{% call coins(m) %}{% endcall %}{% else %}unknown{% endif %}</td></tr>
-      <tr><th scope="row" colspan="3">Sells for (lowest listing{% if c.makes > 1 %}, all {{ c.makes }}{% endif %})</th><td class="num">{% if let Some(m) = c.sells_for %}{% call coins(m) %}{% endcall %}{% else %}not on sale{% endif %}</td></tr>
-      <tr class="profit"><th scope="row" colspan="3">Profit buying the reagents</th><td class="num {% if let Some(f) = c.buying %}{{ f.class }}{% endif %}">{% if let Some(f) = c.buying %}{{ f.text }}{% if let Some(m) = f.money %}{% call coins(m) %}{% endcall %}{% endif %}{% else %}unknown{% endif %}</td></tr>
-      <tr class="profit"><th scope="row" colspan="3">Gain over selling your own reagents</th><td class="num {% if let Some(f) = c.own %}{{ f.class }}{% endif %}">{% if let Some(f) = c.own %}{{ f.text }}{% if let Some(m) = f.money %}{% call coins(m) %}{% endcall %}{% endif %}{% else %}unknown{% endif %}</td></tr>
-    </tfoot>
-  </table>
-  </div>
-  <p class="hint">At this house's lowest listings now, per craft, after the auction house's 5% cut of each sale (Classic's; not verified on Forever) and before deposits. The gain over selling your own reagents compares the product's sale with what the reagents would have fetched, so it's the one to read if you farmed them.</p>
-</section>
-{%- endif %}
-
 <section class="panel candles">
   <h2>Typical price, units on sale and units sold</h2>
   {%- if let Some(ch) = chart %}
@@ -219,6 +153,72 @@
   <p class="empty">Not enough snapshots of this item in this house yet to read the time of day.</p>
   {%- endif %}
 </section>
+
+<section class="panel selling">
+  <h2>Listing it</h2>
+  {%- if let Some(sl) = selling %}
+  <div class="picks">
+    {%- for p in sl.picks %}
+    <div class="pick">
+      <p class="pace">{{ p.label }}</p>
+      <p class="price">{% call coins(p.money) %}{% endcall %}</p>
+      <p class="why">{{ p.why }}{% if p.vendor_better %} <strong>A vendor pays as much: sell it there.</strong>{% endif %}</p>
+    </div>
+    {%- endfor %}
+  </div>
+  <p class="hint">Buyers take the cheapest first and, at one price, the newest first: matching a price puts you at its front, so there's no need to undercut by a copper. A listing sells once the units under it are bought{% if let Some(d) = sl.per_day %}: about {{ d }} a day here over the last two weeks{% endif %}. That's the best case: others list under or alongside you meanwhile, and go ahead. Fast waits behind up to an hour of buying, typical up to eight hours, patient up to a day, never dearer than buyers have paid in most hours.</p>
+  <div class="table-wrap">
+  <table class="data ladder">
+    <caption>On sale now, cheapest first (listed {{ sl.taken }})</caption>
+    <thead><tr><th class="num">Price</th><th class="num">Units</th><th class="num">Cheaper</th><th>Buyers reach it</th><th></th></tr></thead>
+    <tbody>
+      {%- for line in sl.rows %}
+      {%- match line %}
+      {%- when LadderLine::Step(r) %}
+      <tr{% if !r.picks.is_empty() %} class="picked"{% endif %}><td class="num">{% call coins(r.money) %}{% endcall %}</td><td class="num">{{ r.units }}</td><td class="num">{{ r.below }}</td><td>{{ r.wait }}</td><td>{% if !r.picks.is_empty() %}← {{ r.picks }}{% endif %}</td></tr>
+      {%- when LadderLine::Gap { units, from, to } %}
+      <tr class="more gap"><td colspan="5">… {{ units }} more, {% call coins(from) %}{% endcall %} to {% call coins(to) %}{% endcall %}</td></tr>
+      {%- endmatch %}
+      {%- endfor %}
+      {%- if sl.more > 0 %}
+      <tr class="more"><td colspan="5">and {{ sl.more }} more, dearer</td></tr>
+      {%- endif %}
+    </tbody>
+  </table>
+  </div>
+  {%- else %}
+  <p class="empty">Not on sale in this house now, so nothing to price against.</p>
+  {%- endif %}
+</section>
+
+{%- if let Some(c) = crafting %}
+<section class="panel crafting">
+  <h2>Crafting it</h2>
+  <p class="line sub">{{ c.skill }}{% if c.makes > 1 %} · makes {{ c.makes }}{% endif %}</p>
+  <div class="table-wrap">
+  <table class="data reagents">
+    <thead><tr><th>Reagent</th><th class="num">Count</th><th class="num">Each</th><th class="num">Total</th></tr></thead>
+    <tbody>
+      {%- for r in c.rows %}
+      <tr>
+        <th scope="row"><span class="item"><img class="item-icon{% if !r.quality.is_empty() %} q-{{ r.quality }}{% endif %}" src="{{ r.icon }}" width="18" height="18" alt="" loading="lazy"><span class="item-text"><a href="{{ r.href }}"{% if !r.quality.is_empty() %} class="q-{{ r.quality }}"{% endif %}>{{ r.name }}</a><span class="sub">{{ r.from }}</span></span></span></th>
+        <td class="num">{{ r.count }}</td>
+        <td class="num">{% if let Some(m) = r.each %}{% call coins(m) %}{% endcall %}{% else %}not on sale{% endif %}</td>
+        <td class="num">{% if let Some(m) = r.total %}{% call coins(m) %}{% endcall %}{% endif %}</td>
+      </tr>
+      {%- endfor %}
+    </tbody>
+    <tfoot>
+      <tr><th scope="row" colspan="3">Reagents</th><td class="num">{% if let Some(m) = c.cost %}{% call coins(m) %}{% endcall %}{% else %}unknown{% endif %}</td></tr>
+      <tr><th scope="row" colspan="3">Sells for (lowest listing{% if c.makes > 1 %}, all {{ c.makes }}{% endif %})</th><td class="num">{% if let Some(m) = c.sells_for %}{% call coins(m) %}{% endcall %}{% else %}not on sale{% endif %}</td></tr>
+      <tr class="profit"><th scope="row" colspan="3">Profit buying the reagents</th><td class="num {% if let Some(f) = c.buying %}{{ f.class }}{% endif %}">{% if let Some(f) = c.buying %}{{ f.text }}{% if let Some(m) = f.money %}{% call coins(m) %}{% endcall %}{% endif %}{% else %}unknown{% endif %}</td></tr>
+      <tr class="profit"><th scope="row" colspan="3">Gain over selling your own reagents</th><td class="num {% if let Some(f) = c.own %}{{ f.class }}{% endif %}">{% if let Some(f) = c.own %}{{ f.text }}{% if let Some(m) = f.money %}{% call coins(m) %}{% endcall %}{% endif %}{% else %}unknown{% endif %}</td></tr>
+    </tfoot>
+  </table>
+  </div>
+  <p class="hint">At this house's lowest listings now, per craft, after the auction house's 5% cut of each sale (Classic's; not verified on Forever) and before deposits. The gain over selling your own reagents compares the product's sale with what the reagents would have fetched, so it's the one to read if you farmed them.</p>
+</section>
+{%- endif %}
 
 <h2 class="section">In every house now</h2>
 <div class="table-wrap">

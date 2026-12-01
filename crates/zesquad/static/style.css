@@ -335,7 +335,7 @@ a.guild:hover { color: var(--text); }
 .stat-tile dd.down { color: var(--danger); }
 .panel.candles { padding: 1rem; }
 /* What to list it at: three prices, then what's on sale as a ladder. */
-.panel.selling { padding: 1rem; margin-bottom: 1rem; }
+.panel.selling { padding: 1rem; margin-top: 1rem; }
 .picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: .5rem; }
 .pick { border: 1px solid var(--line); border-radius: .6rem; padding: .6rem .8rem; }
 .pick p { margin: 0; }
@@ -488,7 +488,7 @@ h2.section { font-size: 1.1rem; margin: 1.5rem 0 .25rem; }
   .actions button.quiet { padding: .4rem .8rem; }
   .overview .summary { flex-basis: 100%; }
 }
-.panel.crafting { padding: 1rem; margin-bottom: 1rem; }
+.panel.crafting { padding: 1rem; margin-top: 1rem; }
 .panel.crafting > .sub { margin: -.25rem 0 .5rem; }
 .reagents tfoot th { font-weight: 400; color: var(--muted); text-align: right; }
 .reagents tfoot tr.profit th { color: inherit; font-weight: 600; }

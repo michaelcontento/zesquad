@@ -4487,6 +4487,17 @@ async fn the_selling_ladder_skips_to_picks_far_up_it() {
         "{text}"
     );
     assert_eq!(table.matches("<tr").count(), 1 + 10 + 4 + 1, "{table}");
+
+    // The charts come first, then what to do with it, then the other houses.
+    let at = |heading: &str| page.find(heading).unwrap_or_else(|| panic!("{heading}"));
+    let order = [
+        "<h2>Typical price, units on sale and units sold</h2>",
+        "<h2>Time of day</h2>",
+        "<h2>Listing it</h2>",
+        "In every house now</h2>",
+    ]
+    .map(at);
+    assert!(order.is_sorted(), "{order:?}");
 }
 
 #[tokio::test]
