@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}{{ head.name }} · Auction house · zesquad{% endblock %}
+
+{#- Money as the game shows it, like the auction page's. -#}
+{%- macro coins(m) -%}
+<span class="money">
+{%- for (n, coin, letter) in m.coins() %}{% if !loop.first %} {% endif %}<span class="coin {{ coin }}">{{ n }}<span class="visually-hidden">{{ letter }}</span></span>{% endfor -%}
+</span>
+{%- endmacro -%}
+
+{% block content %}
+{% include "auction_item_head.html" %}
+
+<div id="item-view">
+{%- for (k, v) in head.keep %}
+<input type="hidden" form="item-search" name="{{ k }}" value="{{ v }}">
+{%- endfor %}
+{% include "auction_results.html" %}
+</div>
+{% endblock %}

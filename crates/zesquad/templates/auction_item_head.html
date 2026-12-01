@@ -1,0 +1,24 @@
+{#- The top of an item's page, its search too: a search shows what it found in place of the
+    item, and emptying it brings the item back. The page's choices ride along as hidden fields
+    inside `#item-view` (`form="item-search"`), so a search keeps the house picked since. -#}
+<p class="crumbs"><a href="/auctions">Auction house</a> › {{ head.name }}</p>
+
+<section class="item-head">
+  <img class="item-icon big{% if !head.quality.is_empty() %} q-{{ head.quality }}{% endif %}" src="{{ head.icon }}" width="40" height="40" alt="">
+  <div class="grow">
+    <h1{% if !head.quality.is_empty() %} class="q-{{ head.quality }}"{% endif %}>{{ head.name }}</h1>
+    <p class="line sub">{{ head.place }}
+      {%- if let Some(v) = head.vendor %} · vendor {% call coins(v) %}{% endcall %}{% endif %}
+      · <a href="{{ head.wowhead }}" target="_blank" rel="external noopener">Wowhead<span aria-hidden="true"> ↗</span></a></p>
+  </div>
+</section>
+
+<form id="item-search" method="get" action="/auctions/items/{{ head.id }}" class="add row" role="search"
+  hx-get="/auctions/items/{{ head.id }}" hx-select="#item-view" hx-target="#item-view" hx-swap="outerHTML" hx-push-url="true"
+  hx-trigger="input changed delay:300ms from:find input[name=q], submit">
+  <label class="grow">
+    <span class="visually-hidden">Search items</span>
+    <input type="search" name="q" value="{{ head.query }}" placeholder="Search items by name" autocomplete="off">
+  </label>
+  <button type="submit">Search</button>
+</form>

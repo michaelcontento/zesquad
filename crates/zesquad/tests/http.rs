@@ -3330,6 +3330,43 @@ async fn items_can_be_searched_by_name_on_the_auction_page() {
 }
 
 #[tokio::test]
+async fn items_can_be_searched_from_an_item_page() {
+    let app = app_with_auctions(true, None, true).await;
+    app.wait_for("/auctions/items/2318?region=eu", "Light Leather")
+        .await;
+    let item = "/auctions/items/2318?region=us&house=114&res=day";
+
+    // The item's page has the box, searching from the page, with its choices along (outside
+    // the form, in the part a search swaps, so they follow the house picked).
+    let (_, page) = app.get(item).await;
+    assert!(page.contains(r#"<form id="item-search" method="get" action="/auctions/items/2318""#));
+    assert!(page.contains(r#"name="q" value="""#));
+    for (name, value) in [("region", "us"), ("house", "114"), ("res", "day")] {
+        let field =
+            format!(r#"<input type="hidden" form="item-search" name="{name}" value="{value}">"#);
+        assert!(page.contains(&field), "{field}");
+    }
+    assert!(page.contains("Typical price"));
+
+    // A search shows what it found in place of the item, under the item's head, still on its
+    // house, and with the same results as the auction page's.
+    let (status, page) = app.get(&format!("{item}&q=ITEM")).await;
+    assert_eq!(status, StatusCode::OK);
+    let view = &page[page.find(r#"<div id="item-view">"#).unwrap()..];
+    assert!(page.contains("<h1 class=\"q-common\">Light Leather</h1>"));
+    assert!(page.contains(r#"name="q" value="ITEM""#));
+    assert!(view.contains("Items matching “ITEM”"), "{view}");
+    assert!(view.contains("Made-up Item 2589"));
+    assert!(!view.contains("Typical price"));
+    assert!(view.contains(r#"name="house" value="114""#));
+
+    // Emptying it brings the item back.
+    let (_, page) = app.get(&format!("{item}&q=")).await;
+    assert!(page.contains("Typical price"));
+    assert!(!page.contains("Items matching"));
+}
+
+#[tokio::test]
 async fn the_auction_overview_shows_moves_gaps_bargains_and_big_markets() {
     let app = app_with_auctions(true, None, true).await;
     app.wait_for("/auctions", "1 in neither, 5 with icons.")

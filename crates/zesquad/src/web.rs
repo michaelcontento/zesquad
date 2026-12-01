@@ -2264,17 +2264,24 @@ async fn character_look(
 struct AuctionsPage {
     nav: Nav,
     enabled: bool,
-    /// What was searched for, tidied; `None` shows the overview.
-    search: Option<String>,
+    /// What was searched for and found; `None` shows the overview.
+    results: Option<PriceSearch>,
     /// The market overview, when nothing was searched.
     overview: Option<Overview>,
-    /// More items matched than are shown.
-    more: bool,
     houses: Vec<HouseView>,
     /// Houses whose last check failed, said even with the collecting details folded away.
     failing: usize,
-    regions: Vec<RegionPrices>,
     items: db::ItemCounts,
+}
+
+/// Items found by name and their prices in every house followed, as the auctions page and an
+/// item's page show them.
+struct PriceSearch {
+    /// What was searched for, tidied.
+    query: String,
+    /// More items matched than are shown.
+    more: bool,
+    regions: Vec<RegionPrices>,
     /// The price lines' width and height.
     spark: (f64, f64),
 }
@@ -2374,26 +2381,67 @@ async fn auctions_page(
         ),
         db::item_counts(&state.db),
     )?;
-    let mut houses = Vec::new();
-    let mut regions: Vec<RegionPrices> = Vec::new();
-    for HousePrices {
-        house,
-        status,
-        series,
-        sold,
-    } in prices
-    {
-        houses.push(HouseView {
+    let houses: Vec<HouseView> = prices
+        .iter()
+        .map(|HousePrices { house, status, .. }| HouseView {
             region: house.region,
             id: house.id,
             label: house.label(),
             checked: status.checked_at.map(|at| ago(now - at)),
-            error: status.error,
+            error: status.error.clone(),
             snapshots: status.snapshots,
             since: status.first_at.map(|at| ago(now - at)),
             last_items: status.last_items,
-        });
+        })
+        .collect();
+    let results = search.map(|query| PriceSearch {
+        query,
+        more,
+        regions: region_prices(&found, &prices, (since, now)),
+        spark: (SPARK_WIDTH, SPARK_HEIGHT),
+    });
+    Ok(AuctionsPage {
+        nav,
+        enabled: state.auctions_enabled,
+        results,
+        overview,
+        failing: houses.iter().filter(|h| h.error.is_some()).count(),
+        houses,
+        items: item_counts,
+    })
+}
 
+/// Items whose names match `query`, and their prices over the last [`PRICE_DAYS`].
+async fn price_search(db: &SqlitePool, query: String, now: i64) -> anyhow::Result<PriceSearch> {
+    let since = now - PRICE_DAYS * auctions::DAY;
+    let (found, more) = db::search_items(db, &query, SEARCH_RESULTS).await?;
+    let ids: Vec<u32> = found.iter().map(|f| f.id).collect();
+    let prices = futures_util::future::try_join_all(
+        auctions::followed().map(|house| house_prices(db, house, &ids, since)),
+    )
+    .await?;
+    Ok(PriceSearch {
+        query,
+        more,
+        regions: region_prices(&found, &prices, (since, now)),
+        spark: (SPARK_WIDTH, SPARK_HEIGHT),
+    })
+}
+
+/// The `found` items' prices, a table per region with a cell per house, over `window`.
+fn region_prices(
+    found: &[db::FoundItem],
+    prices: &[HousePrices],
+    window: (i64, i64),
+) -> Vec<RegionPrices> {
+    let mut regions: Vec<RegionPrices> = Vec::new();
+    for HousePrices {
+        house,
+        series,
+        sold,
+        ..
+    } in prices
+    {
         if regions.last().is_none_or(|r| r.region != house.region) {
             regions.push(RegionPrices {
                 region: house.region,
@@ -2414,24 +2462,12 @@ async fn auctions_page(
         let Some(region) = regions.last_mut() else {
             continue;
         };
-        region.houses.push(house);
-        for (row, &item) in region.rows.iter_mut().zip(&ids) {
-            let window = (since, now);
-            row.cells.push(price_cell(item, &series, &sold, window));
+        region.houses.push(*house);
+        for (row, f) in region.rows.iter_mut().zip(found) {
+            row.cells.push(price_cell(f.id, series, sold, window));
         }
     }
-    Ok(AuctionsPage {
-        nav,
-        enabled: state.auctions_enabled,
-        search,
-        overview,
-        more,
-        failing: houses.iter().filter(|h| h.error.is_some()).count(),
-        houses,
-        regions,
-        items: item_counts,
-        spark: (SPARK_WIDTH, SPARK_HEIGHT),
-    })
+    regions
 }
 
 /// What the auctions page shows of one house: how collecting is going, and the prices and
@@ -2528,14 +2564,7 @@ fn price_cell(
 #[template(path = "auction_item.html")]
 struct ItemPage {
     nav: Nav,
-    name: String,
-    /// For the `q-<quality>` class; empty when unknown.
-    quality: String,
-    icon: String,
-    vendor: Option<Money>,
-    wowhead: String,
-    /// The house shown, for people: `Europe · Horde PvP`.
-    place: String,
+    head: ItemHead,
     /// Region, house and resolution, each a row of choices.
     filters: Vec<ItemFilter>,
     stats: Vec<Stat>,
@@ -2555,6 +2584,33 @@ struct ItemPage {
     zone_guessed: bool,
     /// The item now in every house followed.
     houses: Vec<HouseNow>,
+}
+
+/// An item's page while searching from it: its head, then what was found in place of the rest.
+#[derive(Template, WebTemplate)]
+#[template(path = "auction_item_search.html")]
+struct ItemSearchPage {
+    nav: Nav,
+    head: ItemHead,
+    found: PriceSearch,
+}
+
+/// The top of an item's page, kept while searching from it.
+struct ItemHead {
+    id: u32,
+    name: String,
+    /// For the `q-<quality>` class; empty when unknown.
+    quality: String,
+    icon: String,
+    vendor: Option<Money>,
+    wowhead: String,
+    /// The house shown, for people: `Europe · Horde PvP`.
+    place: String,
+    /// The page's choices (region, house, candles, clock), sent with a search so emptying it
+    /// comes back to the same view.
+    keep: Vec<(&'static str, String)>,
+    /// What was searched for; empty when nothing was.
+    query: String,
 }
 
 /// A row of choices, like the overview's [`Filter`] but with labels made on the fly.
@@ -2703,6 +2759,8 @@ struct ItemQuery {
     house: Option<u32>,
     res: Option<String>,
     tz: Option<String>,
+    /// Items searched for from the page, shown in place of the item.
+    q: Option<String>,
 }
 
 const CHART_SIZE: candles::Size = candles::Size {
@@ -2785,7 +2843,7 @@ async fn item_page(
     Path(id): Path<u32>,
     Query(query): Query<ItemQuery>,
     headers: HeaderMap,
-) -> Result<ItemPage> {
+) -> Result<Response> {
     use candles::Resolution;
     if !db::item_seen(&state.db, id).await? {
         return Err(AppError::NotFound);
@@ -2824,6 +2882,17 @@ async fn item_page(
     // When the snapshot the figures are from was taken, on the page's clock.
     let taken = taken.map(|at| format!("{}, {}", clock.zone.time(at), ago(now - at)));
     let picked = clock.picked.as_ref();
+    let search = query.q.as_deref().and_then(items::search);
+    let head = item_head(
+        id,
+        found.as_ref(),
+        (house, res, picked),
+        search.clone().unwrap_or_default(),
+    );
+    if let Some(query) = search {
+        let found = price_search(&state.db, query, now).await?;
+        return Ok(ItemSearchPage { nav, head, found }.into_response());
+    }
 
     let since = res.start(now - res.span());
     let history = db::item_history(&state.db, house.region, house.id, id, since).await?;
@@ -2848,19 +2917,7 @@ async fn item_page(
 
     Ok(ItemPage {
         nav,
-        name: found
-            .as_ref()
-            .map_or_else(|| format!("Item {id}"), |f| f.name.clone()),
-        quality: found
-            .as_ref()
-            .map_or_else(String::new, |f| items::quality_class(&f.quality)),
-        icon: items::icon_url(found.as_ref().and_then(|f| f.icon), 56),
-        vendor: found
-            .as_ref()
-            .and_then(db::FoundItem::vendor)
-            .map(Money::from_copper),
-        wowhead: format!("{}{id}", zesquad_core::armory::WOWHEAD_ITEM),
-        place: format!("{} · {}", house.region.name(), house.label()),
+        head,
         filters: item_filters(id, house, res, &clock),
         stats: item_stats(current, taken, &history.readings, &sold, id),
         chart: item_chart(&candles, res),
@@ -2875,7 +2932,39 @@ async fn item_page(
         zone: clock.zone.name(),
         zone_guessed: clock.picked.is_none() && clock.browser.is_none(),
         houses: houses_now(houses, id, house, res, picked, now),
-    })
+    }
+    .into_response())
+}
+
+/// The top of item `id`'s page, on `house` with `res` and the clock picked, and what was
+/// searched for from it.
+fn item_head(
+    id: u32,
+    found: Option<&db::FoundItem>,
+    (house, res, picked): (auctions::House, candles::Resolution, Option<&Zone>),
+    query: String,
+) -> ItemHead {
+    ItemHead {
+        id,
+        name: found.map_or_else(|| format!("Item {id}"), |f| f.name.clone()),
+        quality: found.map_or_else(String::new, |f| items::quality_class(&f.quality)),
+        icon: items::icon_url(found.and_then(|f| f.icon), 56),
+        vendor: found
+            .and_then(db::FoundItem::vendor)
+            .map(Money::from_copper),
+        wowhead: format!("{}{id}", zesquad_core::armory::WOWHEAD_ITEM),
+        place: format!("{} · {}", house.region.name(), house.label()),
+        keep: [
+            ("region", Some(house.region.as_str().to_owned())),
+            ("house", Some(house.id.to_string())),
+            ("res", Some(res.slug().to_owned())),
+            ("tz", picked.map(|z| z.slug().to_owned())),
+        ]
+        .into_iter()
+        .filter_map(|(k, v)| Some((k, v?)))
+        .collect(),
+        query,
+    }
 }
 
 /// Each house's row of the item page's table, from its latest snapshot (`None` when the item

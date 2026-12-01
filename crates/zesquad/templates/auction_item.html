@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ name }} · Auction house · zesquad{% endblock %}
+{% block title %}{{ head.name }} · Auction house · zesquad{% endblock %}
 
 {#- Money as the game shows it, like the auction page's. -#}
 {%- macro coins(m) -%}
@@ -9,19 +9,12 @@
 {%- endmacro -%}
 
 {% block content %}
-<p class="crumbs"><a href="/auctions">Auction house</a> › {{ name }}</p>
-
-<section class="item-head">
-  <img class="item-icon big{% if !quality.is_empty() %} q-{{ quality }}{% endif %}" src="{{ icon }}" width="40" height="40" alt="">
-  <div class="grow">
-    <h1{% if !quality.is_empty() %} class="q-{{ quality }}"{% endif %}>{{ name }}</h1>
-    <p class="line sub">{{ place }}
-      {%- if let Some(v) = vendor %} · vendor {% call coins(v) %}{% endcall %}{% endif %}
-      · <a href="{{ wowhead }}" target="_blank" rel="external noopener">Wowhead<span aria-hidden="true"> ↗</span></a></p>
-  </div>
-</section>
+{% include "auction_item_head.html" %}
 
 <div id="item-view">
+{%- for (k, v) in head.keep %}
+<input type="hidden" form="item-search" name="{{ k }}" value="{{ v }}">
+{%- endfor %}
 <div class="overview-filters">
   {%- for f in filters %}
   <nav class="segmented" aria-label="{{ f.label }}">
@@ -44,7 +37,7 @@
   <h2>Typical price, units on sale and units sold</h2>
   {%- if let Some(ch) = chart %}
   <svg class="candle-chart" viewBox="0 0 {{ ch.width }} {{ ch.height }}" role="img"
-    aria-label="{{ name }}: the median price per unit as candles over {{ span }}, with units on sale and units sold under it">
+    aria-label="{{ head.name }}: the median price per unit as candles over {{ span }}, with units on sale and units sold under it">
     <g class="grid">
       {%- for t in ch.c.prices %}
       <line x1="0" x2="{{ ch.size.plot_w }}" y1="{{ t.pos }}" y2="{{ t.pos }}"/>
@@ -92,7 +85,7 @@
   {%- if let Some(hc) = hours %}
   {%- if let Some(b) = hc.band %}
   <svg class="hours-chart" viewBox="0 0 {{ hc.width }} {{ hc.height }}" role="img"
-    aria-label="{{ name }}: how far the lowest listing and the median were from the 24 hours around them at each hour of the day, in {{ zone }}, with units sold an hour under it">
+    aria-label="{{ head.name }}: how far the lowest listing and the median were from the 24 hours around them at each hour of the day, in {{ zone }}, with units sold an hour under it">
     <g class="grid">
       {%- for t in b.levels %}
       <line x1="0" x2="{{ hc.size.plot_w }}" y1="{{ t.pos }}" y2="{{ t.pos }}"/>
@@ -128,7 +121,7 @@
   {%- endif %}
   {%- if let Some(h) = hc.heat %}
   <svg class="heatmap" viewBox="0 0 {{ hc.heat_width }} {{ hc.heat_height }}" role="img"
-    aria-label="{{ name }}: the lowest listing against the 24 hours around it, a row a day and a column an hour, in {{ zone }}">
+    aria-label="{{ head.name }}: the lowest listing against the 24 hours around it, a row a day and a column an hour, in {{ zone }}">
     <g class="grid">
       {%- for t in h.rows %}
       <text x="{{ hc.heat_left - 6.0 }}" y="{{ t.pos }}" dy="4" text-anchor="end">{{ t.label }}</text>
