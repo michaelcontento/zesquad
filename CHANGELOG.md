@@ -2,6 +2,12 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.12.01.1
+
+### Performance
+
+- Search auction prices with one query per house instead of two ([d7abf79](https://github.com/tinnet/zesquad/commit/d7abf793d1cb0f913bef202782888f6f19f5df09))
+
 ## 2026.12.01
 
 ### Features
