@@ -10,6 +10,10 @@
   <meta property="og:title" content="zesquad">
   <meta property="og:description" content="Squads and auction prices for WoW: Forever: the characters you play with, with their Armory details, and what items sell for.">
   {%- endblock %}
+  {%- block card %}
+  {%- let card = nav.site_card() %}
+  {%- include "card_meta.html" %}
+  {%- endblock %}
   <meta property="og:site_name" content="zesquad">
   <meta property="og:type" content="website">
   <meta name="theme-color" content="#f6f4ef" media="(prefers-color-scheme: light)">

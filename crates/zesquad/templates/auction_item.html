@@ -1,5 +1,14 @@
 {% extends "base.html" %}
 {% block title %}{{ head.name }} · Auction house · zesquad{% endblock %}
+{% block meta %}
+  <meta name="description" content="{{ preview.description }}">
+  <meta property="og:title" content="{{ head.name }}">
+  <meta property="og:description" content="{{ preview.description }}">
+{%- endblock %}
+{% block card %}
+  {%- let card = preview.card %}
+  {%- include "card_meta.html" %}
+{%- endblock %}
 
 {#- Money as the game shows it, like the auction page's. -#}
 {%- macro coins(m) -%}

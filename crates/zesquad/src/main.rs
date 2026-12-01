@@ -73,6 +73,7 @@ async fn run(args: ServeArgs) -> anyhow::Result<()> {
         discord: args.discord()?,
         limits: zesquad::limits::Limits::default(),
         trust_proxy: args.trust_proxy,
+        card_icons: true,
     };
     let running = zesquad::start(settings, zesquad::shutdown_signal()).await?;
     tracing::info!(

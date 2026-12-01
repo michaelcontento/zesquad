@@ -19,6 +19,7 @@ use zesquad_core::access::{self, Action, Role, Visibility};
 use zesquad_core::armory::Profile;
 use zesquad_core::auctions::{self, Money};
 use zesquad_core::candles;
+use zesquad_core::card;
 use zesquad_core::discord::Webhook;
 use zesquad_core::guild::{self, Slug, Sort as GuildSort};
 use zesquad_core::items;
@@ -57,6 +58,8 @@ pub struct AppState {
     pub discord: Arc<crate::discord::Discord>,
     /// Slows down repeated logins and changes.
     pub limiter: Arc<crate::limits::Limiter>,
+    /// Draws and keeps link-preview cards.
+    pub cards: Arc<crate::cards::Cards>,
 }
 
 /// The open routes (health check, version, static files, logging in and out) and, behind the
@@ -76,6 +79,8 @@ pub fn router(state: AppState) -> Router {
         .route("/", get(index))
         .route("/auctions", get(auctions_page))
         .route("/auctions/items/{item}", get(item_page))
+        .route("/auctions/items/{item}/card.png", get(item_card))
+        .route("/card.png", get(site_card))
         .route("/g/{region}/{slug}", get(guild_page))
         .route("/auth/login", get(start_login))
         .route("/auth/callback", get(finish_login))
@@ -86,6 +91,7 @@ pub fn router(state: AppState) -> Router {
         .route("/squads", get(squads_page).post(create_squad))
         .route("/recent/{squad}/forget", post(forget_squad))
         .route("/s/{squad}", get(squad_page))
+        .route("/s/{squad}/card.png", get(squad_card))
         .route("/s/{squad}/roster", get(roster_partial))
         .route("/s/{squad}/settings", get(settings_page))
         .route("/s/{squad}/name", post(rename))
@@ -290,6 +296,24 @@ impl Nav {
     /// The full link to `path`; just the path without an origin.
     fn link(&self, path: &str) -> String {
         format!("{}{path}", self.origin.as_deref().unwrap_or_default())
+    }
+
+    /// The link-preview card at `path`, showing what `alt` says; `None` when this request's
+    /// host looks wrong, as previews need the card's full URL.
+    fn card(&self, path: &str, alt: impl Into<String>) -> Option<CardMeta> {
+        Some(CardMeta {
+            url: format!("{}{path}", self.origin.as_deref()?),
+            alt: alt.into(),
+        })
+    }
+
+    /// The site's own card, for pages without one of their own.
+    #[must_use]
+    pub fn site_card(&self) -> Option<CardMeta> {
+        self.card(
+            &format!("/card.png?v={}", urlencode(version::short())),
+            "zesquad: squads and auction prices for WoW: Forever",
+        )
     }
 
     /// Show a log-out button: logged in, or past the shared password.
@@ -749,6 +773,18 @@ impl SquadPage {
     /// a member's cookies.
     fn shows_name_in_previews(&self) -> bool {
         self.access.squad.visibility != Visibility::Private
+    }
+
+    /// The squad's link-preview card, where previews may name it.
+    fn card(&self) -> Option<CardMeta> {
+        if !self.shows_name_in_previews() {
+            return None;
+        }
+        let squad = &self.access.squad;
+        let card = squad_card_of(&squad.name, &self.roster);
+        let path = squad_card_path(&squad.id, &digest(&card::squad(&card)));
+        self.nav
+            .card(&path, format!("{}: {}", squad.name, card.summary))
     }
 
     /// The squad's own link is worth sharing: anyone but members would get a 404 for a
@@ -2662,6 +2698,8 @@ fn price_cell(
 struct ItemPage {
     nav: Nav,
     head: ItemHead,
+    /// What a link to the page previews as.
+    preview: Preview,
     /// Region, house and resolution, each a row of choices.
     filters: Vec<ItemFilter>,
     stats: Vec<Stat>,
@@ -2985,6 +3023,7 @@ async fn item_page(
         .and_then(|(_, p)| *p)
         .unzip();
     let clock = Clock::new(query.tz.as_deref(), &headers, house.region);
+    let card_at = taken.unwrap_or(0);
     // When the snapshot the figures are from was taken, on the page's clock.
     let taken = taken.map(|at| format!("{}, {}", clock.zone.time(at), ago(now - at)));
     let picked = clock.picked.as_ref();
@@ -3024,11 +3063,15 @@ async fn item_page(
     )
     .await?;
 
+    let tiles = item_stats(current, taken, &history.readings, &sold, id);
+    let price = current.map(|p| p.median_price);
+    let preview = item_preview(&nav, (&head.name, id), (house, card_at, price), &tiles);
     Ok(ItemPage {
         nav,
         head,
+        preview,
         filters: item_filters(id, house, res, &clock),
-        stats: item_stats(current, taken, &history.readings, &sold, id),
+        stats: tiles,
         chart: item_chart(&candles, res),
         span: match res {
             Resolution::Hour => "the last 7 days, a candle an hour".to_owned(),
@@ -3043,6 +3086,43 @@ async fn item_page(
         houses: houses_now(houses, id, house, res, picked, now),
     }
     .into_response())
+}
+
+/// What a link to item `id`'s page previews as: its card in `house` as of its snapshot at
+/// `at`, and a line of its `price` there and the `stats` the page starts with.
+fn item_preview(
+    nav: &Nav,
+    (name, id): (&str, u32),
+    (house, at, price): (auctions::House, i64, Option<u64>),
+    stats: &[Stat],
+) -> Preview {
+    let place = format!("{} ({})", house.label(), house.region.name());
+    let stat = |label: &str| {
+        stats
+            .iter()
+            .find(|s| s.label == label && s.text != "–")
+            .map(|s| s.text.clone())
+    };
+    let mut parts = vec![match price {
+        Some(copper) => format!("{} in {place}", auctions::money(copper)),
+        None => format!("Not on sale in {place}"),
+    }];
+    parts.extend(stat("24 hours").map(|c| format!("{c} in 24 hours")));
+    parts.extend(stat("Sold a day").map(|n| format!("{n} sold a day")));
+    let description = format!("{}.", parts.join(", "));
+    Preview {
+        card: nav.card(
+            &item_card_path(id, house, at),
+            format!("{name}: {description} With its price over the last 7 days."),
+        ),
+        description,
+    }
+}
+
+/// What a link to a page previews as, beyond its title.
+struct Preview {
+    card: Option<CardMeta>,
+    description: String,
 }
 
 /// The top of item `id`'s page, on `house` with `res` and the clock picked, and what was
@@ -4030,6 +4110,252 @@ fn crafts_list(r: &Ranked, known: &HashMap<u32, db::FoundItem>) -> OverviewList 
             })
             .collect(),
     }
+}
+
+// ---- link-preview cards ----
+
+/// A page's link-preview card (Open Graph's `og:image`): its full URL, and what it shows, for
+/// people who can't see it.
+pub struct CardMeta {
+    pub url: String,
+    pub alt: String,
+}
+
+/// A card's URL names the data it shows: `at`, an item's snapshot, or `v`, a digest of a
+/// squad's card. Asked for with anything else, it redirects to the current one.
+#[derive(Deserialize)]
+struct CardQuery {
+    region: Option<String>,
+    house: Option<u32>,
+    at: Option<i64>,
+    v: Option<String>,
+}
+
+/// A card's PNG: kept for good by Cloudflare and the apps, as its URL never shows anything
+/// else.
+fn png_response(png: &[u8]) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "image/png"),
+            (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+        ],
+        png.to_vec(),
+    )
+        .into_response()
+}
+
+/// To the card as it is now, kept only briefly: it'll be another one soon.
+fn card_moved(to: &str) -> Response {
+    (
+        StatusCode::FOUND,
+        [
+            (header::LOCATION, to.to_owned()),
+            (header::CACHE_CONTROL, "public, max-age=300".to_owned()),
+        ],
+    )
+        .into_response()
+}
+
+/// The card kept for `key`, else `svg` drawn (off the async threads: it takes a while).
+async fn draw_card(
+    state: &AppState,
+    key: String,
+    svg: impl FnOnce() -> String,
+    icon: Option<Arc<Vec<u8>>>,
+) -> Result<Response> {
+    if let Some(png) = state.cards.kept(&key) {
+        return Ok(png_response(&png));
+    }
+    let svg = svg();
+    let cards = state.cards.clone();
+    let png = tokio::task::spawn_blocking(move || cards.draw(&key, &svg, icon))
+        .await
+        .map_err(anyhow::Error::from)??;
+    Ok(png_response(&png))
+}
+
+async fn site_card(State(state): State<AppState>, Query(q): Query<CardQuery>) -> Result<Response> {
+    let version = version::short();
+    if q.v.as_deref() != Some(version) {
+        return Ok(card_moved(&format!("/card.png?v={}", urlencode(version))));
+    }
+    draw_card(&state, format!("site/{version}"), card::site, None).await
+}
+
+/// Item `id`'s card in `house` as of its snapshot at `at` (0 when it's in none).
+fn item_card_path(id: u32, house: auctions::House, at: i64) -> String {
+    format!(
+        "/auctions/items/{id}/card.png?region={}&house={}&at={at}",
+        house.region.as_str(),
+        house.id
+    )
+}
+
+async fn item_card(
+    State(state): State<AppState>,
+    Path(id): Path<u32>,
+    Query(q): Query<CardQuery>,
+) -> Result<Response> {
+    let region = q.region.as_deref().and_then(|r| r.parse::<Region>().ok());
+    let house = auctions::followed()
+        .find(|h| Some(h.region) == region && Some(h.id) == q.house)
+        .ok_or(AppError::NotFound)?;
+    if !db::item_seen(&state.db, id).await? {
+        return Err(AppError::NotFound);
+    }
+    let latest = db::item_now(&state.db, house.region, house.id, id).await?;
+    let at = latest.map_or(0, |(at, _)| at);
+    if q.at != Some(at) {
+        return Ok(card_moved(&item_card_path(id, house, at)));
+    }
+    let key = format!("item/{id}/{}/{}/{at}", house.region.as_str(), house.id);
+    if let Some(png) = state.cards.kept(&key) {
+        return Ok(png_response(&png));
+    }
+    let found = db::items_by_id(&state.db, &[id]).await?.pop();
+    let since = db::now() - PRICE_DAYS * auctions::DAY;
+    let ids = [id];
+    let (series, sold) = tokio::try_join!(
+        db::price_series(&state.db, house.region, house.id, &ids, since),
+        db::sales_since(&state.db, house.region, house.id, Some(&ids), since),
+    )?;
+    let icon = state
+        .cards
+        .icon(&items::icon_url(found.as_ref().and_then(|f| f.icon), 56))
+        .await;
+    let card = item_card_of(
+        id,
+        house,
+        found.as_ref(),
+        latest,
+        (&series, &sold),
+        icon.is_some(),
+    );
+    draw_card(&state, key, || card::item(&card), icon).await
+}
+
+/// What item `id`'s card shows: its `latest` prices in `house`, and its prices and sales since
+/// a week ago.
+fn item_card_of(
+    id: u32,
+    house: auctions::House,
+    found: Option<&db::FoundItem>,
+    latest: Option<(i64, auctions::ItemPrices)>,
+    (series, sold): (&[db::PricePoint], &sales::Sales),
+    icon: bool,
+) -> card::ItemCard {
+    let points: Vec<(i64, u64)> = series.iter().map(|p| (p.at, p.median)).collect();
+    let change = points.last().and_then(|&(last_at, last)| {
+        let &(_, before) = points
+            .iter()
+            .rev()
+            .find(|&&(at, _)| at <= last_at - auctions::DAY)?;
+        Some((market::change(before, last), last >= before))
+    });
+    let mut facts = Vec::new();
+    if sold.seconds >= market::MIN_COMPARED {
+        let units = sold
+            .items
+            .iter()
+            .find(|s| s.item == id)
+            .map_or(0, |s| s.sold);
+        if let Some(n) = sales::per_day(units, sold.seconds).map(sales::rate) {
+            facts.push(format!(
+                "{}{n} sold a day",
+                if n.starts_with('<') { "" } else { "≈" }
+            ));
+        }
+    }
+    if let Some((_, p)) = latest {
+        facts.push(format!("{} on sale", p.quantity));
+    }
+    let line = match (points.first(), points.last()) {
+        (Some(&(from, _)), Some(_)) => sparkline(
+            &points,
+            from.min(db::now() - PRICE_DAYS * auctions::DAY),
+            latest.map_or_else(db::now, |(at, _)| at),
+            card::LINE_WIDTH,
+            card::LINE_HEIGHT,
+            6.0,
+        ),
+        _ => None,
+    };
+    let zone = Zone::realm(house.region);
+    card::ItemCard {
+        name: found.map_or_else(|| format!("Item {id}"), |f| f.name.clone()),
+        quality: found.map_or_else(String::new, |f| f.quality.clone()),
+        icon,
+        place: format!("{} · {}", house.region.name(), house.label()),
+        price: latest.map(|(_, p)| Money::from_copper(p.median_price)),
+        change,
+        facts,
+        line,
+        taken: latest.map_or_else(String::new, |(at, _)| {
+            let day = (at + zone.offset(at)).div_euclid(auctions::DAY);
+            format!("{}, {}", auctions::day_label(day), zone.time(at))
+        }),
+    }
+}
+
+async fn squad_card(
+    State(state): State<AppState>,
+    CanView(access): CanView,
+    Query(q): Query<CardQuery>,
+) -> Result<Response> {
+    // As with the page's previews, a private squad's name isn't shown.
+    if access.squad.visibility == Visibility::Private {
+        return Err(AppError::NotFound);
+    }
+    let roster = build_roster(&state, &access, None, Sort::default(), Outcome::default()).await?;
+    let svg = card::squad(&squad_card_of(&access.squad.name, &roster));
+    let v = digest(&svg);
+    if q.v.as_deref() != Some(v.as_str()) {
+        return Ok(card_moved(&squad_card_path(&access.squad.id, &v)));
+    }
+    draw_card(
+        &state,
+        format!("squad/{}/{v}", access.squad.id),
+        || svg,
+        None,
+    )
+    .await
+}
+
+fn squad_card_path(squad: &str, v: &str) -> String {
+    format!("{}/card.png?v={v}", squad_path(squad))
+}
+
+/// What a squad's card shows: its name, `roster`'s summary and how many of each class it has.
+fn squad_card_of(name: &str, roster: &Roster) -> card::SquadCard {
+    let mut classes: Vec<(String, String, usize)> = Vec::new();
+    for m in &roster.members {
+        let Some(class) = &m.profile.class else {
+            continue;
+        };
+        match classes.iter_mut().find(|(_, c, _)| c == class) {
+            Some((_, _, n)) => *n += 1,
+            None => classes.push((m.class_key.clone(), class.clone(), 1)),
+        }
+    }
+    classes.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1)));
+    card::SquadCard {
+        name: name.to_owned(),
+        summary: roster.summary.clone(),
+        classes,
+    }
+}
+
+/// A short digest of what a card shows, for its URL.
+fn digest(svg: &str) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
+    Sha256::digest(svg.as_bytes())
+        .iter()
+        .take(6)
+        .fold(String::new(), |mut hex, b| {
+            let _ = write!(hex, "{b:02x}");
+            hex
+        })
 }
 
 // ---- guilds ----

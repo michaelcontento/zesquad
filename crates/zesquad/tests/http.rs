@@ -815,6 +815,7 @@ async fn app_tweaked(
         },
         limits: zesquad::limits::Limits::default(),
         trust_proxy: zesquad::limits::TrustProxy::None,
+        card_icons: false,
     };
     tweak(&mut settings);
     let running = zesquad::start(settings, std::future::pending())
@@ -3501,6 +3502,126 @@ async fn the_auction_overview_shows_moves_gaps_bargains_and_big_markets() {
     let (status, page) = app.get("/auctions?region=kr").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(picked(&page)[0], "Europe");
+}
+
+/// The path of a page's link-preview card (`og:image`, a full URL).
+fn og_image(page: &str) -> String {
+    let tag = r#"<meta property="og:image" content=""#;
+    let url = &page[page.find(tag).unwrap_or_else(|| panic!("no card: {page}")) + tag.len()..];
+    let url = url[..url.find('"').unwrap()].replace("&#38;", "&");
+    let path = &url[url.find("://").unwrap() + 3..];
+    path[path.find('/').unwrap()..].to_owned()
+}
+
+impl App {
+    /// A card's PNG, checked to be one kept for good.
+    async fn card(&self, path: &str) -> Vec<u8> {
+        let r = self
+            .http
+            .get(format!("{}{path}", self.base))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::OK, "{path}");
+        assert_eq!(r.headers()[header::CONTENT_TYPE], "image/png");
+        assert_eq!(
+            r.headers()[header::CACHE_CONTROL],
+            "public, max-age=31536000, immutable"
+        );
+        let png = r.bytes().await.unwrap().to_vec();
+        assert!(png.starts_with(b"\x89PNG"), "{path}");
+        png
+    }
+
+    /// Where asking for `path` redirects to.
+    async fn moved(&self, path: &str) -> String {
+        let r = self
+            .http
+            .get(format!("{}{path}", self.base))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::FOUND, "{path}");
+        r.headers()[header::LOCATION].to_str().unwrap().to_owned()
+    }
+}
+
+#[tokio::test]
+async fn pages_have_link_preview_cards() {
+    let app = app_with_auctions(true, None, true).await;
+    app.wait_for("/auctions", "1 in neither, 5 with icons.")
+        .await;
+    seed_overview(&app.db().await).await;
+
+    // Every page has the site's card, big on X too.
+    let (_, page) = app.get("/").await;
+    let site = og_image(&page);
+    assert!(site.starts_with("/card.png?v="), "{site}");
+    assert!(page.contains(r#"<meta name="twitter:card" content="summary_large_image">"#));
+    assert!(page.contains(r#"<meta property="og:image:width" content="1200">"#));
+    app.card(&site).await;
+    // A card asked for by another version's URL is the current one's.
+    assert_eq!(app.moved("/card.png?v=old").await, site);
+
+    // An item's: its price and how it moved, said in the preview too, with a card named by the
+    // snapshot it shows.
+    let (_, page) = app.get("/auctions/items/2589?region=eu&house=113").await;
+    assert!(
+        page.contains(r#"<meta property="og:description" content="4s 50c in Horde PvP (Europe), ×4.5 in 24 hours."#),
+        "{page}"
+    );
+    assert!(page.contains(r#"<meta property="og:title" content="Made-up Item 2589">"#));
+    let item = og_image(&page);
+    assert!(
+        item.starts_with("/auctions/items/2589/card.png?region=eu&house=113&at="),
+        "{item}"
+    );
+    let png = app.card(&item).await;
+    // Drawn once, then kept.
+    assert_eq!(app.card(&item).await, png);
+    // Another snapshot's URL, or none, leads to this one; houses not followed have none.
+    assert_eq!(
+        app.moved("/auctions/items/2589/card.png?region=eu&house=113&at=1")
+            .await,
+        item
+    );
+    assert_eq!(
+        app.moved("/auctions/items/2589/card.png?region=eu&house=113")
+            .await,
+        item
+    );
+    let (status, _) = app
+        .get("/auctions/items/2589/card.png?region=eu&house=999&at=0")
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // Each house has its own.
+    let (_, page) = app.get("/auctions/items/2589?region=us&house=110").await;
+    assert!(
+        page.contains(r#"content="10c in Alliance PvP (Americas)."#),
+        "{page}"
+    );
+    app.card(&og_image(&page)).await;
+
+    // A squad's: named by what it shows, so a change makes another.
+    let squad = app.squad("Raiders").await;
+    let (_, page) = app.get(&squad).await;
+    let before = og_image(&page);
+    assert!(
+        before.starts_with(&format!("{squad}/card.png?v=")),
+        "{before}"
+    );
+    app.card(&before).await;
+    app.add(&squad, "Aldric-Thornwood", "raid").await;
+    app.wait_for(&squad, "Level 26").await;
+    let (_, page) = app.get(&squad).await;
+    let after = og_image(&page);
+    assert_ne!(after, before);
+    assert!(
+        page.contains("og:image:alt\" content=\"Raiders: 1 character · 1 at level 26"),
+        "{page}"
+    );
+    assert_eq!(app.moved(&before).await, after);
+    app.card(&after).await;
 }
 
 #[tokio::test]

@@ -7,6 +7,7 @@ pub mod armory;
 mod assets;
 pub mod auctions;
 mod auth;
+mod cards;
 pub mod cli;
 pub mod db;
 pub mod discord;
@@ -90,6 +91,8 @@ pub struct Settings {
     pub limits: limits::Limits,
     /// Where the client's address comes from, for a reverse proxy in front.
     pub trust_proxy: limits::TrustProxy,
+    /// Item icons on link-preview cards, fetched from Blizzard; off in tests.
+    pub card_icons: bool,
 }
 
 /// A started server.
@@ -179,6 +182,7 @@ pub async fn start(
         auth,
         discord,
         limiter: Arc::new(limits::Limiter::new(settings.limits, settings.trust_proxy)),
+        cards: Arc::new(cards::Cards::new(settings.card_icons)?),
     };
     let app = web::router(state).layer((
         TraceLayer::new_for_http()

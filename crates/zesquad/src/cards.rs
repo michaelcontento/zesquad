@@ -1,0 +1,260 @@
+//! Link-preview cards as PNG: the SVG `zesquad_core::card` draws, rendered with the fonts in
+//! `fonts/` (built in, so the server needs none), and kept for a while. Each card's URL names
+//! the data it shows (see `web`), so a URL's card never changes: Cloudflare and the apps keep
+//! it, and here the most recent few are kept so each of Cloudflare's places asking doesn't
+//! draw it again.
+
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use resvg::{tiny_skia, usvg};
+use zesquad_core::card;
+
+/// Cards kept, newest first; one is 50-150 KB.
+const KEPT: usize = 64;
+/// Item icons kept; one is a few KB.
+const ICONS_KEPT: usize = 256;
+
+pub struct Cards {
+    fonts: Arc<usvg::fontdb::Database>,
+    kept: Mutex<VecDeque<(String, Arc<Vec<u8>>)>>,
+    icons: Option<Icons>,
+}
+
+type Icon = Option<Arc<Vec<u8>>>;
+
+/// Where item icons come from: Blizzard's render server, or nowhere (tests).
+struct Icons {
+    http: reqwest::Client,
+    /// By URL; `None` when fetching it failed.
+    kept: Mutex<VecDeque<(String, Icon)>>,
+}
+
+impl Cards {
+    /// Cards with item icons fetched from their URLs when `icons`, else drawn without.
+    ///
+    /// # Errors
+    ///
+    /// When the HTTP client can't be built.
+    pub fn new(icons: bool) -> anyhow::Result<Self> {
+        let mut fonts = usvg::fontdb::Database::new();
+        fonts.load_font_data(include_bytes!("../fonts/Inter-Regular.ttf").to_vec());
+        fonts.load_font_data(include_bytes!("../fonts/Inter-Bold.ttf").to_vec());
+        fonts.set_sans_serif_family("Inter");
+        let icons = if icons {
+            Some(Icons {
+                http: reqwest::Client::builder()
+                    .timeout(Duration::from_secs(5))
+                    .user_agent(concat!("zesquad/", env!("CARGO_PKG_VERSION")))
+                    .build()?,
+                kept: Mutex::new(VecDeque::new()),
+            })
+        } else {
+            None
+        };
+        Ok(Self {
+            fonts: Arc::new(fonts),
+            kept: Mutex::new(VecDeque::new()),
+            icons,
+        })
+    }
+
+    /// The card kept for `key`, if any.
+    pub fn kept(&self, key: &str) -> Option<Arc<Vec<u8>>> {
+        let kept = self
+            .kept
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        kept.iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, png)| png.clone())
+    }
+
+    /// Draws `svg` (with `icon` for [`card::ICON_HREF`]) as PNG and keeps it for `key`.
+    ///
+    /// # Errors
+    ///
+    /// When the SVG doesn't parse or the PNG can't be encoded.
+    pub fn draw(
+        &self,
+        key: &str,
+        svg: &str,
+        icon: Option<Arc<Vec<u8>>>,
+    ) -> anyhow::Result<Arc<Vec<u8>>> {
+        let png = Arc::new(render(svg, self.fonts.clone(), icon)?);
+        self.keep(key, png.clone());
+        Ok(png)
+    }
+
+    fn keep(&self, key: &str, png: Arc<Vec<u8>>) {
+        let mut kept = self
+            .kept
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        kept.retain(|(k, _)| k != key);
+        kept.push_front((key.to_owned(), png));
+        kept.truncate(KEPT);
+    }
+
+    /// The image at `url` (an item icon), fetched once and kept; `None` when icons are off or
+    /// it can't be had, and the card is drawn without.
+    pub async fn icon(&self, url: &str) -> Option<Arc<Vec<u8>>> {
+        let icons = self.icons.as_ref()?;
+        {
+            let kept = icons
+                .kept
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some((_, icon)) = kept.iter().find(|(u, _)| u == url) {
+                return icon.clone();
+            }
+        }
+        let fetched = async {
+            let r = icons
+                .http
+                .get(url)
+                .send()
+                .await
+                .ok()?
+                .error_for_status()
+                .ok()?;
+            Some(Arc::new(r.bytes().await.ok()?.to_vec()))
+        }
+        .await;
+        if fetched.is_none() {
+            tracing::warn!(url, "fetching an icon for a card failed");
+        }
+        let mut kept = icons
+            .kept
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        kept.push_front((url.to_owned(), fetched.clone()));
+        kept.truncate(ICONS_KEPT);
+        fetched
+    }
+}
+
+/// `svg` as PNG, [`card::WIDTH`] by [`card::HEIGHT`]. Images come only from `icon`: the default
+/// resolver would read files the SVG names.
+fn render(
+    svg: &str,
+    fonts: Arc<usvg::fontdb::Database>,
+    icon: Option<Arc<Vec<u8>>>,
+) -> anyhow::Result<Vec<u8>> {
+    let options = usvg::Options {
+        fontdb: fonts,
+        font_family: "Inter".to_owned(),
+        image_href_resolver: usvg::ImageHrefResolver {
+            resolve_data: Box::new(|_, _, _| None),
+            resolve_string: Box::new(move |href, _| {
+                (href == card::ICON_HREF)
+                    .then(|| icon.clone())
+                    .flatten()
+                    .map(usvg::ImageKind::JPEG)
+            }),
+        },
+        ..usvg::Options::default()
+    };
+    let tree = usvg::Tree::from_str(svg, &options)?;
+    let mut pixmap = tiny_skia::Pixmap::new(card::WIDTH, card::HEIGHT)
+        .ok_or_else(|| anyhow::anyhow!("no room for a card"))?;
+    resvg::render(&tree, tiny_skia::Transform::default(), &mut pixmap.as_mut());
+    Ok(pixmap.encode_png()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "writes sample cards for a look"]
+    fn samples() {
+        use zesquad_core::auctions::Money;
+        let dir = std::env::var("CARD_DIR").unwrap();
+        let cards = Cards::new(false).unwrap();
+        let line = zesquad_core::sparkline::sparkline(
+            &(0..168_u64)
+                .map(|h| {
+                    (
+                        i64::try_from(h * 3600).unwrap(),
+                        5_500_000 + (h * 7919) % 97 * 9_000 + h * 4_000,
+                    )
+                })
+                .collect::<Vec<_>>(),
+            0,
+            167 * 3600,
+            card::LINE_WIDTH,
+            card::LINE_HEIGHT,
+            6.0,
+        );
+        let icon = std::fs::read(format!("{dir}/icon.jpg")).ok().map(Arc::new);
+        let item = card::item(&card::ItemCard {
+            name: "Mooncloth".into(),
+            quality: "COMMON".into(),
+            icon: icon.is_some(),
+            place: "Europe · Alliance PvE".into(),
+            price: Some(Money::from_copper(603_000)),
+            change: Some(("−3%".into(), false)),
+            facts: vec!["≈232 sold a day".into(), "143 on sale".into()],
+            line,
+            taken: "Mon 1 Dec, 14:23 CET".into(),
+        });
+        std::fs::write(
+            format!("{dir}/item.png"),
+            &*cards.draw("i", &item, icon).unwrap(),
+        )
+        .unwrap();
+        let c = |k: &str, n: usize| {
+            (
+                k.to_owned(),
+                format!("{}{}", k[..1].to_uppercase(), &k[1..]),
+                n,
+            )
+        };
+        let squad = card::squad(&card::SquadCard {
+            name: "Thursday raiders".into(),
+            summary: "14 characters · 9 at level 60 · 14 Alliance".into(),
+            classes: vec![
+                c("warrior", 3),
+                c("hunter", 3),
+                c("mage", 2),
+                c("priest", 2),
+                c("rogue", 1),
+                c("paladin", 1),
+                c("warlock", 1),
+                c("druid", 1),
+            ],
+        });
+        std::fs::write(
+            format!("{dir}/squad.png"),
+            &*cards.draw("s", &squad, None).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            format!("{dir}/site.png"),
+            &*cards.draw("x", &card::site(), None).unwrap(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn cards_are_drawn_as_png_and_kept() {
+        let cards = Cards::new(false).unwrap();
+        assert!(cards.kept("site").is_none());
+        let png = cards.draw("site", &card::site(), None).unwrap();
+        assert!(png.starts_with(b"\x89PNG"));
+        assert!(png.len() > 10_000, "text was drawn: {} bytes", png.len());
+        assert_eq!(cards.kept("site").unwrap(), png);
+    }
+
+    #[test]
+    fn only_the_newest_cards_are_kept() {
+        let cards = Cards::new(false).unwrap();
+        for n in 0..=KEPT {
+            cards.keep(&n.to_string(), Arc::new(vec![]));
+        }
+        assert!(cards.kept("0").is_none());
+        assert!(cards.kept(&KEPT.to_string()).is_some());
+    }
+}

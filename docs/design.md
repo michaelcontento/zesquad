@@ -377,6 +377,30 @@ Pages carry a favicon, `theme-color` and Open Graph tags, so a squad link pasted
 previews as the squad's name and character count. The preview shows nothing the page doesn't.
 With `ZESQUAD_PASSWORD` set, previews get the login page instead.
 
+### Link-preview cards
+
+Every page names a picture for its preview (`og:image`, 1200 by 630, with
+`twitter:card=summary_large_image` so X shows it big): an item's page its **item card** (icon,
+name, house, latest price, the change over 24 hours, sales a day and units on sale, and the
+last 7 days' price line, with the snapshot's time in realm time), a squad's page its **squad
+card** (name, the roster's summary and how many of each class), and everything else the
+site's card. `zesquad_core::card` draws them as SVG and `cards.rs` renders that to PNG with
+resvg, in Inter (`fonts/`, OFL), built into the binary so the server needs no fonts. Images
+come only from what the server hands over (an item's icon, fetched from Blizzard and kept);
+the SVG can't name files.
+
+A card's URL names the data it shows, so a URL's picture never changes: an item's has its
+snapshot (`?region=&house=&at=`), a squad's a digest of the drawn card (`?v=`), the site's the
+version. Served with a year's `immutable` cache, Cloudflare and the apps keep each one, and the
+server keeps the latest 64 drawn. Asked for with other data (an older snapshot, a changed
+squad), it redirects to the current card, cached for five minutes. A chat app fetches the page
+when the link is posted, so it shows the card as of then; an old message keeps showing the
+price it was shared at, with its time on the card.
+
+Since a card is kept wherever it went, a squad's names no character: a squad can go private
+later, and its card can't be taken back. Private squads get the site's card, as their name
+isn't previewed either.
+
 Someone without squads yet gets, on the front page, "how it works" in three steps and an
 example squad of made-up characters, rendered with the same card (`member.html`) as a real
 roster in its read-only form: no forms, no links.

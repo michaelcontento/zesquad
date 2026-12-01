@@ -11,6 +11,15 @@
   <meta property="og:title" content="zesquad">
   {%- endif %}
 {%- endblock %}
+{% block card %}
+  {%- let card = card() %}
+  {%- if card.is_some() %}
+  {%- include "card_meta.html" %}
+  {%- else %}
+  {%- let card = nav.site_card() %}
+  {%- include "card_meta.html" %}
+  {%- endif %}
+{%- endblock %}
 {% block content %}
 <section class="squad-head">
   <div class="title row">
