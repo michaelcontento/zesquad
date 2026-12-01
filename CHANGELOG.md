@@ -2,6 +2,13 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.12.01.2
+
+### Features
+
+- **web**: Show listing picks far up the ladder, skipping the steps between ([fad1420](https://github.com/tinnet/zesquad/commit/fad1420611d8394aa984186a0b2abc47e384c559))
+- **web**: Put an item's price and time of day charts first ([fd1e7e7](https://github.com/tinnet/zesquad/commit/fd1e7e70224e8098a108c60e1a8d0e1f043edeba))
+
 ## 2026.12.01.1
 
 ### Performance
