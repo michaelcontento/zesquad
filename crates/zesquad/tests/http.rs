@@ -3447,8 +3447,38 @@ async fn the_auction_overview_shows_moves_gaps_bargains_and_big_markets() {
         "biggest: {}",
         rows[4]
     );
-    // Names link to the item's page.
-    assert!(page.contains(r#"<a href="/auctions/items/2589?region=eu">"#));
+    // Names link to the item's page, opening on what the row is about: the house it names,
+    // a gap's ruleset, or for the biggest markets every house (the one with most on sale).
+    let links = overview_links(&page);
+    assert_eq!(links[0], ["/auctions/items/2589?region=eu&house=113"]);
+    assert_eq!(links[2], ["/auctions/items/2589?region=eu&ruleset=pve"]);
+    assert_eq!(links[3][0], "/auctions/items/2592?region=eu&house=110");
+    assert_eq!(links[4][0], "/auctions/items/19019?region=eu");
+
+    // Filtered, the rows not about one house carry the filters along.
+    let (_, page) = app.get("/auctions?faction=alliance").await;
+    let links = overview_links(&page);
+    assert_eq!(
+        links[2],
+        ["/auctions/items/2589?region=eu&faction=alliance&ruleset=pve"]
+    );
+    assert!(
+        links[4].contains(&"/auctions/items/2589?region=eu&faction=alliance".to_owned()),
+        "{links:?}"
+    );
+    // The item page then opens on that faction's house with the most on sale, and its crumbs
+    // lead back to the overview as it was.
+    let (_, page) = app
+        .get("/auctions/items/2589?region=eu&faction=alliance")
+        .await;
+    assert_eq!(picked(&page)[1], "Alliance PvE");
+    assert!(
+        page.contains(r#"<a href="/auctions?region=eu&#38;faction=alliance">Auction house</a>"#),
+        "{page}"
+    );
+    let (_, page) = app.get("/auctions/items/2589?region=eu").await;
+    assert_eq!(picked(&page)[1], "Horde PvE", "the most on sale of all");
+    assert!(page.contains(r#"<a href="/auctions?region=eu">Auction house</a>"#));
 
     // Americas has no whole days yet, but has bargains of its own.
     let (_, page) = app.get("/auctions?region=us").await;
@@ -4077,6 +4107,20 @@ fn overview_lists(page: &str) -> Vec<(String, String)> {
             let title = &s[s.find("<h3>").unwrap() + 4..s.find("</h3>").unwrap()];
             let rows = s.find("<tbody>").map_or("", |i| &s[i..]);
             (title.to_owned(), text(rows))
+        })
+        .collect()
+}
+
+/// Where each overview list's rows link, in order.
+fn overview_links(page: &str) -> Vec<Vec<String>> {
+    page.split(r#"<section class="overview-list">"#)
+        .skip(1)
+        .map(|s| {
+            s[..s.find("</section>").unwrap()]
+                .split(r#"<a href=""#)
+                .skip(1)
+                .map(|a| a[..a.find('"').unwrap()].replace("&#38;", "&"))
+                .collect()
         })
         .collect()
 }

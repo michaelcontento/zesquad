@@ -2724,6 +2724,8 @@ struct ItemHead {
     keep: Vec<(&'static str, String)>,
     /// What was searched for; empty when nothing was.
     query: String,
+    /// The overview the crumbs lead back to: the item's region, filtered as it was opened.
+    back: String,
 }
 
 /// A row of choices, like the overview's [`Filter`] but with labels made on the fly.
@@ -2874,6 +2876,10 @@ struct ItemQuery {
     tz: Option<String>,
     /// Items searched for from the page, shown in place of the item.
     q: Option<String>,
+    /// The overview's filters it was opened from: without a house, the page opens on the
+    /// house with the most on sale among those, and its crumbs lead back to them.
+    faction: Option<String>,
+    ruleset: Option<String>,
 }
 
 const CHART_SIZE: candles::Size = candles::Size {
@@ -2973,17 +2979,20 @@ async fn item_page(
         }))
         .await?;
     // The house asked for, else in the region asked for (or the default) where most is on
-    // sale now.
+    // sale now: among the houses the overview was filtered to, if any is.
     let region = overview_region(query.region.as_deref(), state.default_region);
+    let scope = auctions::Scope::parse(query.faction.as_deref(), query.ruleset.as_deref());
+    let most_on_sale = |in_scope: bool| {
+        houses
+            .iter()
+            .filter(|(h, _)| h.region == region && (!in_scope || scope.contains(*h)))
+            .max_by_key(|(_, p)| p.map_or(0, |(_, p)| p.quantity))
+    };
     let house = houses
         .iter()
         .find(|(h, _)| h.region == region && Some(h.id) == query.house)
-        .or_else(|| {
-            houses
-                .iter()
-                .filter(|(h, _)| h.region == region)
-                .max_by_key(|(_, p)| p.map_or(0, |(_, p)| p.quantity))
-        })
+        .or_else(|| most_on_sale(true))
+        .or_else(|| most_on_sale(false))
         .map(|&(h, _)| h)
         .ok_or(AppError::NotFound)?;
     let (taken, current) = houses
@@ -2996,12 +3005,15 @@ async fn item_page(
     let taken = taken.map(|at| format!("{}, {}", clock.zone.time(at), ago(now - at)));
     let picked = clock.picked.as_ref();
     let search = query.q.as_deref().and_then(items::search);
-    let head = item_head(
-        id,
-        found.as_ref(),
-        (house, res, picked),
-        search.clone().unwrap_or_default(),
-    );
+    let head = ItemHead {
+        back: overview_href(house.region, scope),
+        ..item_head(
+            id,
+            found.as_ref(),
+            (house, res, picked),
+            search.clone().unwrap_or_default(),
+        )
+    };
     if let Some(query) = search {
         let found = price_search(&state.db, query, now).await?;
         return Ok(ItemSearchPage { nav, head, found }.into_response());
@@ -3077,6 +3089,7 @@ fn item_head(
         .filter_map(|(k, v)| Some((k, v?)))
         .collect(),
         query,
+        back: "/auctions".to_owned(),
     }
 }
 
@@ -3606,16 +3619,46 @@ struct Choice {
 
 /// The overview's link for `region` and `scope`; a filter left at all is left out.
 fn overview_href(region: Region, scope: auctions::Scope) -> String {
-    let mut href = format!("/auctions?region={}", region.as_str());
+    format!("/auctions?{}", scope_query(region, scope))
+}
+
+/// `region` and `scope` as a link's query: `region=eu&faction=horde&ruleset=pvp`, what doesn't
+/// narrow it left out.
+fn scope_query(region: Region, scope: auctions::Scope) -> String {
+    let mut query = format!("region={}", region.as_str());
     if let Some(f) = scope.faction {
-        href.push_str("&faction=");
-        href.push_str(f.slug());
+        query.push_str("&faction=");
+        query.push_str(f.slug());
     }
     if let Some(p) = scope.pool {
-        href.push_str("&ruleset=");
-        href.push_str(p.slug());
+        query.push_str("&ruleset=");
+        query.push_str(p.slug());
     }
-    href
+    query
+}
+
+/// Where an overview row's item page opens, so it shows what the row was about.
+#[derive(Clone, Copy)]
+enum Opens {
+    /// On the house the row is about.
+    House(auctions::House),
+    /// In a region, on the house with the most on sale among those in the scope.
+    Scope(Region, auctions::Scope),
+}
+
+impl Opens {
+    fn href(self, item: u32) -> String {
+        match self {
+            Self::House(h) => format!(
+                "/auctions/items/{item}?region={}&house={}",
+                h.region.as_str(),
+                h.id
+            ),
+            Self::Scope(region, scope) => {
+                format!("/auctions/items/{item}?{}", scope_query(region, scope))
+            }
+        }
+    }
 }
 
 /// The overview's filters, with `region` and `scope` picked.
@@ -3756,22 +3799,19 @@ async fn overview(
         .into_iter()
         .map(|f| (f.id, f))
         .collect();
-    let mut lists = overview_lists(&ranked, scope, &known);
-    // Each item's page opens on this region.
-    for row in lists.iter_mut().flat_map(|l| &mut l.rows) {
-        row.link.push_str("?region=");
-        row.link.push_str(region.as_str());
-    }
+    let lists = overview_lists(&ranked, (region, scope), &known);
     Ok(Overview {
         filters: overview_filters(region, scope),
         lists,
     })
 }
 
-/// A row for `item`, with `place` under its name coloured by `place_class`.
+/// A row for `item`, its page opening as `opens` says, with `place` under its name coloured
+/// by `place_class`.
 fn item_row(
     known: &HashMap<u32, db::FoundItem>,
     item: u32,
+    opens: Opens,
     (place, place_class): (String, &'static str),
     figures: Vec<Figure>,
 ) -> OverviewRow {
@@ -3780,7 +3820,7 @@ fn item_row(
         name: found.map_or_else(|| format!("Item {item}"), |f| f.name.clone()),
         quality: found.map_or_else(String::new, |f| items::quality_class(&f.quality)),
         icon: items::icon_url(found.and_then(|f| f.icon), ICON_SIZE),
-        link: format!("/auctions/items/{item}"),
+        link: opens.href(item),
         note: String::new(),
         place,
         place_class,
@@ -3794,14 +3834,16 @@ const GAPS_HINT: &str = "The same item now on both factions' houses of a ruleset
 
 fn overview_lists(
     r: &Ranked,
-    scope: auctions::Scope,
+    (region, scope): (Region, auctions::Scope),
     known: &HashMap<u32, db::FoundItem>,
 ) -> Vec<OverviewList> {
+    let on = |house: usize| Opens::House(r.houses[house]);
     let move_row = |m: &market::Move| {
         let way = if m.now > m.before { "up" } else { "down" };
         item_row(
             known,
             m.item,
+            on(m.house),
             r.house(m.house),
             vec![
                 Figure::money(m.before),
@@ -3834,30 +3876,7 @@ fn overview_lists(
             heads: vec!["Day before", "Last day", "Change"],
             rows: r.falling.iter().map(move_row).collect(),
         },
-        OverviewList {
-            title: "Faction gaps",
-            hint: GAPS_HINT.to_owned(),
-            empty: "No item is on sale on both sides with enough auctions.",
-            heads: vec!["Alliance", "Horde", "Gap"],
-            rows: r
-                .gaps
-                .iter()
-                .map(|g| {
-                    let ratio = format!("×{}", market::times(g.ratio()));
-                    let figures = vec![
-                        Figure::money(g.alliance),
-                        Figure::money(g.horde),
-                        Figure::text(ratio, ""),
-                    ];
-                    item_row(
-                        known,
-                        g.item,
-                        (format!("{} houses", ranking::POOLS[g.pool].name()), ""),
-                        figures,
-                    )
-                })
-                .collect(),
-        },
+        gaps_list(r, (region, scope), known),
         OverviewList {
             title: "Under the vendor price",
             hint: "Listings now that cost less than a vendor pays for them.".to_owned(),
@@ -3869,7 +3888,7 @@ fn overview_lists(
                 .map(|b| {
                     let profit = Figure::coins(Money::from_copper(b.profit()), "up");
                     let figures = vec![Figure::money(b.price), Figure::money(b.vendor), profit];
-                    item_row(known, b.item, r.house(b.house), figures)
+                    item_row(known, b.item, on(b.house), r.house(b.house), figures)
                 })
                 .collect(),
         },
@@ -3887,19 +3906,66 @@ fn overview_lists(
                 .map(|m| {
                     let worth = Figure::coins(Money::brief(m.value), "");
                     let units = Figure::text(m.quantity.to_string(), "");
-                    item_row(known, m.item, (String::new(), ""), vec![units, worth])
+                    let opens = Opens::Scope(region, scope);
+                    item_row(
+                        known,
+                        m.item,
+                        opens,
+                        (String::new(), ""),
+                        vec![units, worth],
+                    )
                 })
                 .collect(),
         },
-        sold_list(r, scope, known),
+        sold_list(r, (region, scope), known),
         crafts_list(r, known),
     ]
+}
+
+/// The overview's list of faction gaps.
+fn gaps_list(
+    r: &Ranked,
+    (region, scope): (Region, auctions::Scope),
+    known: &HashMap<u32, db::FoundItem>,
+) -> OverviewList {
+    OverviewList {
+        title: "Faction gaps",
+        hint: GAPS_HINT.to_owned(),
+        empty: "No item is on sale on both sides with enough auctions.",
+        heads: vec!["Alliance", "Horde", "Gap"],
+        rows: r
+            .gaps
+            .iter()
+            .map(|g| {
+                let ratio = format!("×{}", market::times(g.ratio()));
+                let figures = vec![
+                    Figure::money(g.alliance),
+                    Figure::money(g.horde),
+                    Figure::text(ratio, ""),
+                ];
+                // Both factions' houses of the ruleset: the item page opens on the one
+                // with the most on sale, of the faction filtered by if any.
+                let pool = ranking::POOLS[g.pool];
+                let gap_scope = auctions::Scope {
+                    pool: Some(pool),
+                    ..scope
+                };
+                item_row(
+                    known,
+                    g.item,
+                    Opens::Scope(region, gap_scope),
+                    (format!("{} houses", pool.name()), ""),
+                    figures,
+                )
+            })
+            .collect(),
+    }
 }
 
 /// The overview's list of what sold most.
 fn sold_list(
     r: &Ranked,
-    scope: auctions::Scope,
+    (region, scope): (Region, auctions::Scope),
     known: &HashMap<u32, db::FoundItem>,
 ) -> OverviewList {
     OverviewList {
@@ -3918,7 +3984,14 @@ fn sold_list(
             .map(|s| {
                 let worth = Figure::coins(Money::brief(s.value), "");
                 let units = Figure::text(s.units.to_string(), "");
-                item_row(known, s.item, (String::new(), ""), vec![units, worth])
+                let opens = Opens::Scope(region, scope);
+                item_row(
+                    known,
+                    s.item,
+                    opens,
+                    (String::new(), ""),
+                    vec![units, worth],
+                )
             })
             .collect(),
     }
@@ -3962,7 +4035,13 @@ fn crafts_list(r: &Ranked, known: &HashMap<u32, db::FoundItem>) -> OverviewList 
                 ];
                 OverviewRow {
                     note: format!("from {}", reagents.join(", ")),
-                    ..item_row(known, craft.makes, r.house(m.house), figures)
+                    ..item_row(
+                        known,
+                        craft.makes,
+                        Opens::House(r.houses[m.house]),
+                        r.house(m.house),
+                        figures,
+                    )
                 }
             })
             .collect(),

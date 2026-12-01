@@ -2,7 +2,7 @@
     place of the item (`#item-view`, its head included), and emptying it brings the item back.
     The page's choices ride along as hidden fields inside `#item-view` (`form="item-search"`),
     so a search keeps the house picked since. -#}
-<p class="crumbs"><a href="/auctions">Auction house</a> › {{ head.name }}</p>
+<p class="crumbs"><a href="{{ head.back }}">Auction house</a> › {{ head.name }}</p>
 
 <form id="item-search" method="get" action="/auctions/items/{{ head.id }}" class="add row" role="search"
   hx-get="/auctions/items/{{ head.id }}" hx-select="#item-view" hx-target="#item-view" hx-swap="outerHTML" hx-push-url="true"
