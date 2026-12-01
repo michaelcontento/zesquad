@@ -2,6 +2,12 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.12.01.8
+
+### Features
+
+- **web**: Show a picture when a link is shared ([1a972b4](https://github.com/tinnet/zesquad/commit/1a972b44dad55d5666aac1a4fd2044011b088d39))
+
 ## 2026.12.01.7
 
 ### Fixes
