@@ -173,7 +173,10 @@ with made-up values and the `_links` / `href` fields left out:
   `level`. They were exactly the characters last logged in at or after 2026-11-25 05:12 UTC;
   every one last logged in at or before 2026-11-24 22:35 UTC still had both. The cut falls
   around the weekly Wednesday maintenance, so profiles saved since then seem to leave item
-  levels out, at levels 14 to 60 alike. Not yet known whether Blizzard will bring them back.
+  levels out, at levels 14 to 60 alike. Still so on 2026-12-01: of 39 summaries (two guilds'
+  members and a squad's), the 2 last logged in before the cut had both keys, the 37 since
+  (levels 10 to 60, some an hour old) had neither. Not yet known whether Blizzard will bring
+  them back.
 - The summary links to `achievements`, `titles`, `pvp_summary`, `encounters`, `media`,
   `specializations`, `statistics`, `mythic_keystone_profile`, `equipment`, `appearance`,
   `collections`, `reputations`, `quests`, `achievements_statistics`, `professions`.
