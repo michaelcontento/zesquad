@@ -2,6 +2,17 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.12.01.4
+
+### Features
+
+- **web**: Search items from an item's page ([8d03ecc](https://github.com/tinnet/zesquad/commit/8d03ecce75b799c0e4d7366c81b64a8700258b83))
+- **web**: Give squads their own page and the front page the whole site ([c328041](https://github.com/tinnet/zesquad/commit/c3280418219b06dcc63e1ca337c560b7b3321882))
+
+### Fixes
+
+- **core**: Show a lone step before the ladder's first pick ([44c9d7e](https://github.com/tinnet/zesquad/commit/44c9d7ebb8698366fdd8cea381ef7c5df11673f7))
+
 ## 2026.12.01.3
 
 ### Features
