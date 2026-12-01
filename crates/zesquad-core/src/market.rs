@@ -380,8 +380,8 @@ pub fn most_sold(houses: &[Sales], n: usize) -> Vec<Sold> {
     sold
 }
 
-/// A change for people: `+35%` and `−20%` for small ones, `×2.5` and `÷225` from doubling or
-/// halving up.
+/// A change for people: `+35%` and `−20%` for small ones, `±0%` for none to speak of, `×2.5`
+/// and `÷225` from doubling or halving up.
 #[must_use]
 pub fn change(before: u64, now: u64) -> String {
     let r = ratio(now, before);
@@ -391,7 +391,10 @@ pub fn change(before: u64, now: u64) -> String {
         format!("÷{}", times(1.0 / r))
     } else {
         let pct = ((r - 1.0) * 100.0).round();
-        if pct >= 0.0 {
+        // A fall under half a percent rounds to -0, which would read `+-0%`.
+        if pct == 0.0 {
+            "±0%".to_owned()
+        } else if pct > 0.0 {
             format!("+{pct:.0}%")
         } else {
             format!("−{:.0}%", -pct)
@@ -751,7 +754,9 @@ mod tests {
         assert_eq!(change(2, 450), "×225");
         assert_eq!(change(450, 2), "÷225");
         assert_eq!(change(100, 40), "÷2.5");
-        assert_eq!(change(100, 100), "+0%");
+        assert_eq!(change(100, 100), "±0%");
+        assert_eq!(change(1000, 999), "±0%");
+        assert_eq!(change(1000, 1001), "±0%");
     }
 
     proptest! {
