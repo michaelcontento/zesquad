@@ -16,6 +16,7 @@ pub mod limit;
 pub mod link;
 pub mod market;
 pub mod name;
+pub mod paging;
 pub mod pricing;
 pub mod recent;
 pub mod redirect;

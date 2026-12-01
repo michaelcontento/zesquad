@@ -6,9 +6,9 @@
   <title>{% block title %}zesquad{% endblock %}</title>
   {#- What a link preview (Discord, chat apps) shows. #}
   {%- block meta %}
-  <meta name="description" content="Friend squads for WoW: Forever: the characters you play with, with their Armory details.">
+  <meta name="description" content="Squads and auction prices for WoW: Forever: the characters you play with, with their Armory details, and what items sell for.">
   <meta property="og:title" content="zesquad">
-  <meta property="og:description" content="Friend squads for WoW: Forever: the characters you play with, with their Armory details.">
+  <meta property="og:description" content="Squads and auction prices for WoW: Forever: the characters you play with, with their Armory details, and what items sell for.">
   {%- endblock %}
   <meta property="og:site_name" content="zesquad">
   <meta property="og:type" content="website">
@@ -23,8 +23,8 @@
 <body>
   <header class="site">
     <a href="/" class="brand">zesquad</a>
-    <span class="tagline">friend squads for WoW: Forever</span>
-    <nav class="site-nav">{% if nav.login %}<a href="/squads">Squads</a>{% endif %}<a href="/auctions">Auction house</a></nav>
+    <span class="tagline">squads and auction prices for WoW: Forever</span>
+    <nav class="site-nav"><a href="/squads">Squads</a><a href="/auctions">Auction house</a></nav>
     <div class="account">
       {%- if let Some(user) = nav.user %}
       <a href="/account" class="battletag" title="Your account">{{ user.battletag }}</a>

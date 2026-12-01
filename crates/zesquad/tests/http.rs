@@ -1025,9 +1025,9 @@ impl App {
 }
 
 #[tokio::test]
-async fn the_front_page_lists_squads_you_opened() {
+async fn the_squads_page_lists_squads_you_opened() {
     let app = app(false).await;
-    let (_, page) = app.get("/").await;
+    let (_, page) = app.get("/squads").await;
     assert!(!page.contains("Your squads"), "{page}");
 
     let raiders = app.squad("Raiders").await;
@@ -1043,7 +1043,7 @@ async fn the_front_page_lists_squads_you_opened() {
     );
     let cookie = recent_cookie(&r);
     let cookie = recent_cookie(&app.get_with(&alts, &cookie).await);
-    let page = app.get_with("/", &cookie).await.text().await.unwrap();
+    let page = app.get_with("/squads", &cookie).await.text().await.unwrap();
     let (first, second) = (
         page.find("Alt army").unwrap(),
         page.find("Raiders").unwrap(),
@@ -1057,7 +1057,7 @@ async fn the_front_page_lists_squads_you_opened() {
 
     // Opening one again moves it to the top.
     let cookie = recent_cookie(&app.get_with(&raiders, &cookie).await);
-    let page = app.get_with("/", &cookie).await.text().await.unwrap();
+    let page = app.get_with("/squads", &cookie).await.text().await.unwrap();
     assert!(page.find("Raiders").unwrap() < page.find("Alt army").unwrap());
 
     // Forgetting takes it off the list and leaves the squad alone.
@@ -1070,9 +1070,9 @@ async fn the_front_page_lists_squads_you_opened() {
         .await
         .unwrap();
     assert_eq!(r.status(), StatusCode::SEE_OTHER);
-    assert_eq!(r.headers()[header::LOCATION], "/");
+    assert_eq!(r.headers()[header::LOCATION], "/squads");
     let cookie = recent_cookie(&r);
-    let page = app.get_with("/", &cookie).await.text().await.unwrap();
+    let page = app.get_with("/squads", &cookie).await.text().await.unwrap();
     assert!(
         page.contains("Raiders") && !page.contains("Alt army"),
         "{page}"
@@ -1097,10 +1097,21 @@ async fn the_front_page_lists_squads_you_opened() {
 }
 
 #[tokio::test]
-async fn the_front_page_shows_newcomers_an_example_squad() {
+async fn the_front_page_shows_what_the_site_has() {
     let app = app(false).await;
     let (_, page) = app.get("/").await;
-    assert!(page.contains("How it works"), "{page}");
+    // A card each for squads and the auction house, leading to them.
+    let cards: Vec<&str> = page
+        .split("<section class=\"home-card\">")
+        .skip(1)
+        .collect();
+    assert_eq!(cards.len(), 2, "{page}");
+    assert!(cards[0].contains(r#"<h2><a href="/squads">Squads</a></h2>"#));
+    assert!(cards[0].contains(r#"<a href="/squads" class="button">Start a squad</a>"#));
+    assert!(cards[1].contains(r#"<h2><a href="/auctions">Auction house</a></h2>"#));
+    // No squad form or lists of its own; those are on the squads page.
+    assert!(!page.contains("<form"), "{page}");
+
     let example = page.split("What a squad looks like").nth(1).unwrap();
     assert_eq!(example.matches("class=\"member ").count(), 3, "{example}");
     assert!(example.contains("Level 60"), "{example}");
@@ -1118,17 +1129,22 @@ async fn the_front_page_shows_newcomers_an_example_squad() {
         assert!(!example.contains(absent), "{absent} in {example}");
     }
 
-    // Someone with squads gets their list instead.
+    // Newcomers get how squads work on the squads page.
+    let (_, squads) = app.get("/squads").await;
+    assert!(squads.contains("How it works"), "{squads}");
+    assert!(squads.contains("<h1>Start a squad</h1>"), "{squads}");
+
+    // Someone with squads gets their list there instead, and the way to it on the front page.
     let squad = app.squad("Raiders").await;
-    let r = app.get_with(&squad, "").await;
-    let page = app
-        .get_with("/", &recent_cookie(&r))
-        .await
-        .text()
-        .await
-        .unwrap();
+    let cookie = recent_cookie(&app.get_with(&squad, "").await);
+    let squads = app.get_with("/squads", &cookie).await.text().await.unwrap();
     assert!(
-        page.contains("Your squads") && !page.contains("How it works"),
+        squads.contains("Your squads") && !squads.contains("How it works"),
+        "{squads}"
+    );
+    let page = app.get_with("/", &cookie).await.text().await.unwrap();
+    assert!(
+        page.contains(r#"<a href="/squads" class="button">Your squads (1)</a>"#),
         "{page}"
     );
 }
@@ -1140,7 +1156,7 @@ async fn squads_that_are_gone_or_made_up_drop_off_the_list() {
     let raiders_id = raiders.strip_prefix("/s/").unwrap();
     let gone = "00000000000000000000000001";
     let cookie = format!("zesquad_recent={gone}.{raiders_id}.<b>nope</b>");
-    let r = app.get_with("/", &cookie).await;
+    let r = app.get_with("/squads", &cookie).await;
     assert_eq!(r.status(), StatusCode::OK);
     // The cookie is written back without the squad that doesn't exist.
     assert_eq!(recent_cookie(&r), format!("zesquad_recent={raiders_id}"));
@@ -1324,7 +1340,7 @@ async fn characters_the_armory_doesnt_know_are_marked() {
 #[tokio::test]
 async fn a_squad_looks_its_characters_up_in_its_region() {
     let app = app(true).await;
-    let (status, index) = app.get("/").await;
+    let (status, index) = app.get("/squads").await;
     assert_eq!(status, StatusCode::OK);
     assert!(
         index.contains(r#"<option value="eu" selected>Europe</option>"#),
@@ -4727,15 +4743,18 @@ impl App {
 #[tokio::test]
 async fn starting_a_squad_takes_a_login_and_makes_you_its_owner() {
     let app = app_with_login(None).await;
-    let (_, front) = app.get("/").await;
+    let (_, front) = app.get("/squads").await;
     assert!(
         front.contains("Log in with Battle.net to start a squad"),
         "{front}"
     );
-    assert!(!front.contains("action=\"/squads\""), "{front}");
+    assert!(
+        !front.contains("method=\"post\" action=\"/squads\""),
+        "{front}"
+    );
     let r = app.post("/squads", &[("name", "Sneaky")]).await;
     assert_eq!(r.status(), StatusCode::SEE_OTHER);
-    assert_eq!(r.headers()[header::LOCATION], "/auth/login?next=%2F");
+    assert_eq!(r.headers()[header::LOCATION], "/auth/login?next=%2Fsquads");
     let db = app.db().await;
     let squads: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM squads")
         .fetch_one(&db)
@@ -4744,8 +4763,11 @@ async fn starting_a_squad_takes_a_login_and_makes_you_its_owner() {
     assert_eq!(squads, 0);
 
     let me = log_in_bnet(&app, "/").await;
-    let (_, front) = app.page_as(&me, "/").await;
-    assert!(front.contains("action=\"/squads\""), "{front}");
+    let (_, front) = app.page_as(&me, "/squads").await;
+    assert!(
+        front.contains("method=\"post\" action=\"/squads\""),
+        "{front}"
+    );
     let squad = app.squad_as(&me, "Thursday raiders").await;
     let id = squad.strip_prefix("/s/").unwrap();
     let (visibility, token): (String, String) =
@@ -5021,11 +5043,13 @@ async fn with_accounts_off_only_open_squads_change_and_private_ones_stay_hidden(
         StatusCode::FORBIDDEN
     );
 
-    // Nor does the front page list the private one from the browser's history.
+    // Nor does the squads page list the private one from the browser's history.
     let ids = [&private, &unlisted]
         .map(|p| p.strip_prefix("/s/").unwrap().to_owned())
         .join(".");
-    let (_, front) = app.page_as(&format!("zesquad_recent={ids}"), "/").await;
+    let (_, front) = app
+        .page_as(&format!("zesquad_recent={ids}"), "/squads")
+        .await;
     assert!(
         front.contains("Quiet raiders") && !front.contains("Secret raiders"),
         "{front}"
@@ -5279,7 +5303,7 @@ async fn the_owner_chooses_who_can_see_a_squad() {
 }
 
 #[tokio::test]
-async fn the_front_page_lists_your_squads_first() {
+async fn the_squads_page_lists_your_squads_first() {
     let app = app_with_login(None).await;
     let owner = log_in_as(&app, GOOD_CODE, "/").await;
     let friend = log_in_as(&app, FRIEND_CODE, "/").await;
@@ -5289,8 +5313,8 @@ async fn the_front_page_lists_your_squads_first() {
     let invite = invite_path(&app.page_as(&owner, &format!("{raiders}/settings")).await.1);
     app.post_as(&friend, &invite, &[]).await;
 
-    // The friend is in two squads, one theirs, and their front page says so.
-    let (_, front) = app.page_as(&friend, "/").await;
+    // The friend is in two squads, one theirs, and their squads page says so.
+    let (_, front) = app.page_as(&friend, "/squads").await;
     let section = front.split("<section class=\"intro\">").next().unwrap();
     assert!(section.contains("Thursday raiders"), "{section}");
     assert!(section.contains("yours · 0 characters"), "{section}");
@@ -5315,7 +5339,7 @@ async fn the_front_page_lists_your_squads_first() {
         "{owner}; zesquad_recent={}",
         ids(&[&secret, &alts, &raiders])
     );
-    let (_, front) = app.page_as(&cookie, "/").await;
+    let (_, front) = app.page_as(&cookie, "/squads").await;
     let section = front.split("<section class=\"intro\">").next().unwrap();
     let raiders_at = section.find("Thursday raiders").unwrap();
     let alts_at = section.find("Friendly alts").unwrap();
@@ -5326,7 +5350,7 @@ async fn the_front_page_lists_your_squads_first() {
     let (_, front) = app
         .page_as(
             &format!("zesquad_recent={}", ids(&[&secret, &alts, &raiders])),
-            "/",
+            "/squads",
         )
         .await;
     let section = front.split("<section class=\"intro\">").next().unwrap();
@@ -5448,7 +5472,7 @@ async fn the_owner_can_delete_a_squad() {
     assert!(page.contains("Delete squad"), "{page}");
     let r = app.post_as(&owner, &format!("{squad}/delete"), &[]).await;
     assert_eq!(r.status(), StatusCode::SEE_OTHER);
-    assert_eq!(r.headers()[header::LOCATION], "/");
+    assert_eq!(r.headers()[header::LOCATION], "/squads");
     assert_eq!(app.page_as(&owner, &squad).await.0, StatusCode::NOT_FOUND);
     let db = app.db().await;
     let left: i64 = sqlx::query_scalar(
@@ -5552,8 +5576,139 @@ async fn public_squads_are_listed_for_everyone() {
 async fn without_accounts_there_is_no_public_list() {
     let app = app(false).await;
     let (_, front) = app.get("/").await;
-    assert!(!front.contains("href=\"/squads\""), "{front}");
-    assert_eq!(app.get("/squads").await.0, StatusCode::NOT_FOUND);
+    assert!(front.contains("href=\"/squads\""), "{front}");
+    let (status, page) = app.get("/squads").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(page.contains(r#"method="post" action="/squads""#), "{page}");
+    assert!(!page.contains("Public squads"), "{page}");
+}
+
+#[tokio::test]
+async fn public_squads_can_be_searched_and_paged() {
+    use zesquad::db;
+    let app = app_with_login(None).await;
+    let db = app.db().await;
+    // 25 public squads, "Made-up squad 01" to 25, and one that isn't public.
+    for n in 1..=25 {
+        let name = zesquad_core::SquadName::new(&format!("Made-up squad {n:02}")).unwrap();
+        let id = db::create_squad(&db, &name, Region::Eu, None)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE squads SET visibility = 'public' WHERE id = ?")
+            .bind(id)
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+    let hidden = zesquad_core::SquadName::new("Made-up squad 99").unwrap();
+    db::create_squad(&db, &hidden, Region::Eu, None)
+        .await
+        .unwrap();
+    let names = |page: &str| -> Vec<String> {
+        let list = &page[page.find(r#"<div id="public-list">"#).unwrap()..];
+        list.split(r#"class="grow">"#)
+            .skip(1)
+            .map(|s| s[..s.find('<').unwrap()].to_owned())
+            .collect()
+    };
+
+    // Twenty a page, by name, with the way to the next.
+    let (_, page) = app.get("/squads").await;
+    let first = names(&page);
+    assert_eq!(first.len(), 20);
+    assert_eq!(first[0], "Made-up squad 01");
+    assert!(page.contains("Page 1 of 2"), "{page}");
+    assert!(
+        page.contains(r#"<a href="/squads?page=2" rel="next""#),
+        "{page}"
+    );
+    assert!(page.contains("25 squads whose owners chose to list them"));
+    assert!(!page.contains("rel=\"prev\""));
+    let (_, page) = app.get("/squads?page=2").await;
+    assert_eq!(
+        names(&page),
+        (21..=25)
+            .map(|n| format!("Made-up squad {n}"))
+            .collect::<Vec<_>>()
+    );
+    assert!(page.contains(r#"<a href="/squads" rel="prev""#), "{page}");
+    // Past the last page is the last.
+    let (_, past) = app.get("/squads?page=9").await;
+    assert_eq!(names(&past), names(&page));
+
+    // A search narrows it, any case, and the pages follow it; one that fits shows no pages.
+    let (_, page) = app.get("/squads?q=SQUAD%202").await;
+    assert_eq!(
+        names(&page),
+        (20..=25)
+            .map(|n| format!("Made-up squad {n}"))
+            .collect::<Vec<_>>()
+    );
+    assert!(page.contains(r#"name="q" value="SQUAD 2""#), "{page}");
+    assert!(page.contains("6 matching “SQUAD 2”"), "{page}");
+    assert!(!page.contains("class=\"pager\""), "{page}");
+    let (_, page) = app.get("/squads?q=squad%2099").await;
+    assert_eq!(names(&page), Vec::<String>::new());
+    assert!(
+        page.contains("No public squad has a name like “squad 99”"),
+        "{page}"
+    );
+    let (_, page) = app.get("/squads?q=%25").await;
+    assert_eq!(
+        names(&page),
+        Vec::<String>::new(),
+        "wildcards are taken literally"
+    );
+}
+
+#[tokio::test]
+async fn your_squads_are_paged_when_there_are_many() {
+    use zesquad::db;
+    let app = app_with_login(None).await;
+    let me = log_in_as(&app, GOOD_CODE, "/").await;
+    let db = app.db().await;
+    let my_id = user_id(&db, "Testhero#1234").await;
+    let (_, page) = app.page_as(&me, "/squads").await;
+    assert!(!page.contains("Your squads"), "{page}");
+
+    // Ten fit on one page: no pages shown.
+    for n in 1..=10 {
+        let name = zesquad_core::SquadName::new(&format!("Made-up squad {n:02}")).unwrap();
+        db::create_squad(&db, &name, Region::Eu, Some(my_id))
+            .await
+            .unwrap();
+    }
+    let (_, page) = app.page_as(&me, "/squads").await;
+    let yours = page.split("<section class=\"intro\">").next().unwrap();
+    assert_eq!(yours.matches("yours · ").count(), 10, "{yours}");
+    assert!(!yours.contains("class=\"pager\""), "{yours}");
+
+    // One more makes two pages, the first squad joined last.
+    let name = zesquad_core::SquadName::new("Made-up squad 11").unwrap();
+    db::create_squad(&db, &name, Region::Eu, Some(my_id))
+        .await
+        .unwrap();
+    let (_, page) = app.page_as(&me, "/squads").await;
+    let yours = page.split("<section class=\"intro\">").next().unwrap();
+    assert_eq!(yours.matches("yours · ").count(), 10, "{yours}");
+    assert!(yours.contains("Page 1 of 2"), "{yours}");
+    assert!(
+        yours.contains(r#"<a href="/squads?mine=2" rel="next""#),
+        "{yours}"
+    );
+    let (_, page) = app.page_as(&me, "/squads?mine=2").await;
+    let yours = page.split("<section class=\"intro\">").next().unwrap();
+    assert_eq!(yours.matches("yours · ").count(), 1, "{yours}");
+    // Paging yours keeps the public squads' page and search, and the other way round.
+    let (_, page) = app.page_as(&me, "/squads?mine=2&q=raid").await;
+    assert!(
+        page.contains(r#"<a href="/squads?q=raid" rel="prev""#),
+        "{page}"
+    );
+    assert!(
+        page.contains(r#"<input type="hidden" name="mine" value="2">"#),
+        "{page}"
+    );
 }
 
 /// Logins, new squads and changes allowed per client in tests of the limits.

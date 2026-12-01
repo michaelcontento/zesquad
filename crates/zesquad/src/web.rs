@@ -23,6 +23,7 @@ use zesquad_core::discord::Webhook;
 use zesquad_core::guild::{self, Slug, Sort as GuildSort};
 use zesquad_core::items;
 use zesquad_core::market;
+use zesquad_core::paging;
 use zesquad_core::pricing;
 use zesquad_core::recent::Recent;
 use zesquad_core::refresh::Status;
@@ -82,7 +83,7 @@ pub fn router(state: AppState) -> Router {
         .route("/account/sessions/delete", post(log_out_everywhere))
         .route("/account/delete", post(delete_account))
         .route("/privacy", get(privacy_page))
-        .route("/squads", get(public_squads).post(create_squad))
+        .route("/squads", get(squads_page).post(create_squad))
         .route("/recent/{squad}/forget", post(forget_squad))
         .route("/s/{squad}", get(squad_page))
         .route("/s/{squad}/roster", get(roster_partial))
@@ -724,20 +725,15 @@ pub fn urlencode(s: &str) -> String {
     encoded.to_string()
 }
 
+/// The front page: what the site has, and links to it.
 #[derive(Template, WebTemplate)]
 #[template(path = "index.html")]
 struct IndexPage {
     nav: Nav,
-    /// Squads you're in, when logged in.
-    mine: Vec<db::SquadSummary>,
-    /// Other squads this browser opened lately that you can still see, newest first.
-    recent: Vec<db::SquadSummary>,
+    /// How many squads you're in or opened lately, to say on the way to them.
+    your_squads: usize,
     /// Example characters showing what a squad looks like.
     example: Roster,
-    error: Option<String>,
-    name_input: String,
-    /// The region picked in the form.
-    region: Region,
 }
 
 #[derive(Template, WebTemplate)]
@@ -1291,37 +1287,158 @@ async fn index(State(state): State<AppState>, headers: HeaderMap, nav: Nav) -> R
     let (mine, recent, cookie) = front_lists(&state, &headers, &nav).await?;
     let page = IndexPage {
         nav,
-        mine,
-        recent,
+        your_squads: mine.len() + recent.len(),
         example: example_roster(),
-        error: None,
-        name_input: String::new(),
-        region: state.default_region,
     };
     Ok((AppendHeaders(cookie), page).into_response())
 }
 
+/// The squads page: yours, starting one, and the public ones.
 #[derive(Template, WebTemplate)]
 #[template(path = "squads.html")]
 struct SquadsPage {
     nav: Nav,
-    squads: Vec<db::PublicSquad>,
+    /// This page of the squads you're in, when logged in.
+    mine: Vec<db::SquadSummary>,
+    mine_pages: Pager,
+    /// Other squads this browser opened lately that you can still see, newest first.
+    recent: Vec<db::SquadSummary>,
+    /// The public squads; `None` with logging in off, where no squad is public.
+    public: Option<PublicSquads>,
+    error: Option<String>,
+    name_input: String,
+    /// The region picked in the form.
+    region: Region,
 }
 
-/// The public squads, for anyone to browse; only with accounts on, since without them no squad
-/// is public.
-async fn public_squads(State(state): State<AppState>, nav: Nav) -> Result<SquadsPage> {
-    if state.login.is_none() {
-        return Err(AppError::NotFound);
+/// A page of the public squads, maybe searched.
+struct PublicSquads {
+    /// What was searched for, tidied; empty when nothing was.
+    search: String,
+    squads: Vec<db::PublicSquad>,
+    /// How many there are, on every page.
+    total: u64,
+    pages: Pager,
+}
+
+/// Links to the pages around this one; nothing shows when everything fits on one.
+struct Pager {
+    page: paging::Page,
+    previous: Option<String>,
+    next: Option<String>,
+}
+
+impl Pager {
+    /// `page`'s links, made by `href` from a page number.
+    fn new(page: paging::Page, href: impl Fn(u32) -> String) -> Self {
+        Self {
+            previous: page.previous().map(&href),
+            next: page.next().map(&href),
+            page,
+        }
     }
-    let squads = db::public_squads(&state.db).await?;
-    Ok(SquadsPage { nav, squads })
+}
+
+#[derive(Deserialize, Default)]
+struct SquadsQuery {
+    /// The page of your squads.
+    mine: Option<u32>,
+    /// The page of the public squads.
+    page: Option<u32>,
+    /// What the public squads are searched for.
+    q: Option<String>,
+}
+
+/// Your squads shown a page.
+const MINE_PER_PAGE: u32 = 10;
+/// Public squads shown a page.
+const PUBLIC_PER_PAGE: u32 = 20;
+
+/// The squads page's link with these pages and search; what's the default is left out.
+fn squads_href(mine: u32, page: u32, search: &str) -> String {
+    let mut parts = Vec::new();
+    if mine > 1 {
+        parts.push(format!("mine={mine}"));
+    }
+    if !search.is_empty() {
+        parts.push(format!("q={}", urlencode(search)));
+    }
+    if page > 1 {
+        parts.push(format!("page={page}"));
+    }
+    if parts.is_empty() {
+        "/squads".to_owned()
+    } else {
+        format!("/squads?{}", parts.join("&"))
+    }
+}
+
+async fn squads_page(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    nav: Nav,
+    Query(query): Query<SquadsQuery>,
+) -> Result<Response> {
+    let (page, cookie) = squads_view(&state, &headers, nav, &query).await?;
+    Ok((AppendHeaders(cookie), page).into_response())
+}
+
+/// The squads page as `query` asks, with the form empty, and the cookie to write back when
+/// squads this browser opened are gone.
+async fn squads_view(
+    state: &AppState,
+    headers: &HeaderMap,
+    nav: Nav,
+    query: &SquadsQuery,
+) -> Result<(SquadsPage, Option<(header::HeaderName, String)>)> {
+    let (mut mine, recent, cookie) = front_lists(state, headers, &nav).await?;
+    let search = query
+        .q
+        .as_deref()
+        .and_then(items::search)
+        .unwrap_or_default();
+    let public_page = query.page.unwrap_or(1);
+    let mine_page = paging::Page::new(mine.len() as u64, MINE_PER_PAGE, query.mine);
+    let mine_pages = Pager::new(mine_page, |n| squads_href(n, public_page, &search));
+    mine = mine
+        .into_iter()
+        .skip(usize::try_from(mine_page.offset).unwrap_or(usize::MAX))
+        .take(MINE_PER_PAGE as usize)
+        .collect();
+    let public = if state.login.is_some() {
+        let search = Some(search.as_str()).filter(|s| !s.is_empty());
+        // Counted first, so a page past the last shows the last.
+        let (_, total) = db::public_squads(&state.db, search, 0, 0).await?;
+        let page = paging::Page::new(total, PUBLIC_PER_PAGE, query.page);
+        let (squads, total) =
+            db::public_squads(&state.db, search, PUBLIC_PER_PAGE, page.offset).await?;
+        let search = search.unwrap_or_default().to_owned();
+        Some(PublicSquads {
+            pages: Pager::new(page, |n| squads_href(mine_page.number, n, &search)),
+            search,
+            squads,
+            total,
+        })
+    } else {
+        None
+    };
+    let page = SquadsPage {
+        nav,
+        mine,
+        mine_pages,
+        recent,
+        public,
+        error: None,
+        name_input: String::new(),
+        region: state.default_region,
+    };
+    Ok((page, cookie))
 }
 
 async fn forget_squad(headers: HeaderMap, Path(squad): Path<String>) -> Response {
     let mut recent = recent(&headers);
     recent.forget(&squad);
-    ([recent_cookie(&headers, &recent)], Redirect::to("/")).into_response()
+    ([recent_cookie(&headers, &recent)], Redirect::to("/squads")).into_response()
 }
 
 #[derive(Deserialize)]
@@ -1353,7 +1470,9 @@ async fn create_squad(
     let owner = match (&state.login, &nav.user) {
         (None, _) => None,
         (Some(_), Some(user)) => Some(user.id),
-        (Some(_), None) => return Ok(Redirect::to("/auth/login?next=%2F").into_response()),
+        (Some(_), None) => {
+            return Ok(Redirect::to("/auth/login?next=%2Fsquads").into_response());
+        }
     };
     match parsed {
         Ok((name, region)) => {
@@ -1361,16 +1480,10 @@ async fn create_squad(
             Ok(Redirect::to(&squad_path(&id)).into_response())
         }
         Err(error) => {
-            let (mine, recent, _) = front_lists(&state, &headers, &nav).await?;
-            let page = IndexPage {
-                nav,
-                mine,
-                recent,
-                example: example_roster(),
-                error: Some(error),
-                name_input: form.name,
-                region: region.unwrap_or(state.default_region),
-            };
+            let (mut page, _) = squads_view(&state, &headers, nav, &SquadsQuery::default()).await?;
+            page.error = Some(error);
+            page.name_input = form.name;
+            page.region = region.unwrap_or(state.default_region);
             Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response())
         }
     }
@@ -1653,13 +1766,13 @@ async fn leave(
         return Err(AppError::Forbidden { htmx: false });
     };
     db::leave(&state.db, &access.squad.id, user.id).await?;
-    Ok(Redirect::to("/").into_response())
+    Ok(Redirect::to("/squads").into_response())
 }
 
 async fn delete_squad(State(state): State<AppState>, CanOwn(access): CanOwn) -> Result<Redirect> {
     db::delete_squad(&state.db, &access.squad.id).await?;
     tracing::info!(squad = access.squad.id, "squad deleted");
-    Ok(Redirect::to("/"))
+    Ok(Redirect::to("/squads"))
 }
 
 async fn reset_invite(State(state): State<AppState>, CanOwn(access): CanOwn) -> Result<Redirect> {

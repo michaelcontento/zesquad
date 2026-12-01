@@ -1,88 +1,25 @@
 {% extends "base.html" %}
 {% block content %}
-{% if !mine.is_empty() || !recent.is_empty() %}
-<section class="recent">
-  <h1>Your squads</h1>
-  {%- if !mine.is_empty() %}
-  <ul class="plain recent-list">
-    {% for s in mine %}
-    <li class="row">
-      <a href="/s/{{ s.id }}" class="grow">{{ s.name }}</a>
-      <span class="hint">{% if s.is_owner() %}yours · {% endif %}{{ s.characters }} character{% if s.characters != 1 %}s{% endif %}</span>
-    </li>
-    {% endfor %}
-  </ul>
-  {%- endif %}
-  {%- if !recent.is_empty() %}
-  {%- if !mine.is_empty() %}
-  <h2 class="list-title">Also opened in this browser</h2>
-  {%- endif %}
-  <ul class="plain recent-list">
-    {% for s in recent %}
-    <li class="row">
-      <a href="/s/{{ s.id }}" class="grow">{{ s.name }}</a>
-      <span class="hint">{{ s.characters }} character{% if s.characters != 1 %}s{% endif %}</span>
-      <form method="post" action="/recent/{{ s.id }}/forget">
-        <button type="submit" class="quiet" title="Take it off this list; the squad itself stays">Forget</button>
-      </form>
-    </li>
-    {% endfor %}
-  </ul>
-  {%- if mine.is_empty() %}
-  <p class="hint">Squads you opened in this browser.</p>
-  {%- endif %}
-  {%- endif %}
+<section class="intro home">
+  <h1>Tools for WoW: Forever</h1>
+  <p class="lead">Keep track of the characters you play with, and see what things sell for at the auction house.</p>
 </section>
-{% endif %}
-<section class="intro">
-  <h1>Start a squad</h1>
-  {%- if nav.login %}
-  <p>
-    A squad is a list of characters you play with, tagged however you like. Anyone with its link
-    can look; friends you invite can add and tag characters. Character details come from the
-    Battle.net Armory.
-  </p>
-  {%- else %}
-  <p>
-    A squad is a list of characters you play with, tagged however you like. It lives at its own
-    link: anyone with the link can see and edit it, so share it only with your friends.
-    Character details come from the Battle.net Armory.
-  </p>
-  {%- endif %}
-  {%- if nav.login && nav.user.is_none() %}
-  <p><a href="{{ nav.login_link() }}" class="button">Log in with Battle.net to start a squad</a></p>
-  {%- else %}
-  <form method="post" action="/squads" class="row">
-    <label class="grow">
-      <span class="visually-hidden">Squad name</span>
-      <input name="name" value="{{ name_input }}" placeholder="Squad name, e.g. Thursday raiders" required maxlength="64" autofocus>
-    </label>
-    <label>
-      <span class="visually-hidden">Region</span>
-      <select name="region" title="Characters are looked up in this region">
-        {%- for r in Region::ALL %}
-        <option value="{{ r }}"{% if r == region %} selected{% endif %}>{{ r.name() }}</option>
-        {%- endfor %}
-      </select>
-    </label>
-    <button type="submit">Create squad</button>
-  </form>
-  {%- endif %}
-  {% if let Some(error) = error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
-</section>
-{% if mine.is_empty() && recent.is_empty() %}
-<section class="how">
-  <h2>How it works</h2>
-  <ol class="steps">
-    <li><strong>Start a squad</strong> with a name and your region.</li>
-    {%- if nav.login %}
-    <li><strong>Invite your friends</strong> with its invite link. They log in with Battle.net, then add characters as <code>Name-Surname</code> and tag them.</li>
-    {%- else %}
-    <li><strong>Share its link</strong> with your friends. Anyone with it can add characters as <code>Name-Surname</code> and tag them.</li>
-    {%- endif %}
-    <li><strong>Watch it fill in.</strong> Level, class, guild, talents, gear and professions come from the Battle.net Armory and refresh every hour.</li>
-  </ol>
-</section>
+
+<div class="home-cards">
+  <section class="home-card">
+    <h2><a href="/squads">Squads</a></h2>
+    <p>A squad is a page of the characters you play with, tagged however you like: <code>raid</code>, <code>alts</code>, <code>tank</code>. Level, class, guild, talents, gear and professions come from the Battle.net Armory and refresh every hour, and level-ups and new gear can be posted to Discord.</p>
+    <p class="actions"><a href="/squads" class="button">
+      {%- if your_squads > 0 %}Your squads ({{ your_squads }}){% else %}Start a squad{% endif %}</a>
+</p>
+  </section>
+  <section class="home-card">
+    <h2><a href="/auctions">Auction house</a></h2>
+    <p>Hourly prices for every item at the Europe and Americas auction houses: a market overview of what moved, two years of price charts, the hours an item is cheapest, what to list it at, and what crafting it costs.</p>
+    <p class="actions"><a href="/auctions" class="button">See prices</a></p>
+  </section>
+</div>
+
 <section class="example" aria-labelledby="example-title">
   <h2 id="example-title">What a squad looks like</h2>
   {%- let roster = example %}
@@ -93,5 +30,4 @@
     {% endfor %}
   </ul>
 </section>
-{% endif %}
 {% endblock %}

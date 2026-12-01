@@ -1139,20 +1139,39 @@ pub struct PublicSquad {
     pub characters: i64,
 }
 
-/// Every public squad, by name.
+/// Public squads whose name contains `search` (as tidied by `zesquad_core::items::search`),
+/// any case, or all of them without one: `limit` of them by name, after skipping `offset`, and
+/// how many there are in all.
 ///
 /// # Errors
 ///
 /// On database errors.
 #[tracing::instrument(skip_all)]
-pub async fn public_squads(db: &SqlitePool) -> anyhow::Result<Vec<PublicSquad>> {
-    Ok(sqlx::query_as(
+pub async fn public_squads(
+    db: &SqlitePool,
+    search: Option<&str>,
+    limit: u32,
+    offset: u64,
+) -> anyhow::Result<(Vec<PublicSquad>, u64)> {
+    let pattern = search.map_or_else(|| "%".to_owned(), zesquad_core::items::contains_pattern);
+    let total: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM squads WHERE visibility = 'public' AND name LIKE ? ESCAPE '\\'",
+    )
+    .bind(&pattern)
+    .fetch_one(db)
+    .await?;
+    let squads = sqlx::query_as(
         "SELECT s.id, s.name, s.region,
                 (SELECT COUNT(*) FROM characters c WHERE c.squad_id = s.id) AS characters
-         FROM squads s WHERE s.visibility = 'public' ORDER BY s.name COLLATE NOCASE, s.id",
+         FROM squads s WHERE s.visibility = 'public' AND s.name LIKE ? ESCAPE '\\'
+         ORDER BY s.name COLLATE NOCASE, s.id LIMIT ? OFFSET ?",
     )
+    .bind(&pattern)
+    .bind(limit)
+    .bind(i64::try_from(offset).unwrap_or(i64::MAX))
     .fetch_all(db)
-    .await?)
+    .await?;
+    Ok((squads, uint(total)))
 }
 
 /// The squads `user_id` is in, the latest joined first.

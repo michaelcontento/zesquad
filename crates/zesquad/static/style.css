@@ -113,7 +113,22 @@ button.danger:hover { color: var(--danger); border-color: var(--danger); }
 .recent-list a:hover { text-decoration: underline; }
 .recent + .intro h1 { font-size: 1.25rem; margin-top: 2rem; }
 
-/* The front page's "how it works" and example squad, for people who haven't got one yet. */
+/* Pages of a list: previous, where you are, next. */
+.pager { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin: .5rem 0; }
+.public-squads > h2 { font-size: 1.2rem; margin: 2rem 0 .5rem; }
+
+/* The front page: what the site has, a card each. */
+.home .lead { font-size: 1.1rem; color: var(--muted); margin-top: 0; }
+.home-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; margin: 1.5rem 0; }
+.home-card {
+  background: var(--card); border: 1px solid var(--line); border-radius: .75rem; padding: 1rem 1.25rem;
+  display: flex; flex-direction: column;
+}
+.home-card h2 { font-size: 1.2rem; margin: 0 0 .5rem; }
+.home-card h2 a { text-decoration: none; }
+.home-card .actions { margin: auto 0 0; padding-top: .5rem; }
+
+/* The squads page's "how it works", and the front page's example squad. */
 .how > h2, .example > h2 { font-size: 1.2rem; margin: 2rem 0 .5rem; }
 .steps { padding-left: 1.4rem; margin: 0; display: grid; gap: .35rem; }
 .steps code { font-size: .9em; white-space: nowrap; }
