@@ -26,7 +26,6 @@
       {%- if let Some(link) = m.armory_link %}<a href="{{ link }}" class="armory" target="_blank" rel="external noopener" title="This character on Blizzard's Armory">Armory<span aria-hidden="true"> ↗</span></a>{% endif -%}
     </p>
   </div>
-  {% if let Some(ilvl) = p.item_level %}<p class="stat"><b>{{ ilvl }}</b><span>item level</span></p>{% endif %}
 </section>
 
 {% if !m.has_profile %}
@@ -41,7 +40,7 @@
     {%- if let Some(i) = s.item %}
     <li class="slot q-{{ i.quality }}"><i class="icon" aria-hidden="true"></i><span class="n">
       {%- if let Some(url) = i.wowhead_url() %}<a href="{{ url }}" target="_blank" rel="external noopener" title="On Wowhead">{{ i.name }}</a>{% else %}{{ i.name }}{% endif -%}
-      <span class="s">{{ s.slot }}{% if let Some(l) = i.level %} · {{ l }}{% endif %}</span></span></li>
+      <span class="s">{{ s.slot }}</span></span></li>
     {%- else %}
     <li class="slot empty"><i class="icon" aria-hidden="true"></i><span class="n">Empty<span class="s">{{ s.slot }}</span></span></li>
     {%- endif %}

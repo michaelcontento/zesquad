@@ -333,10 +333,10 @@ character loses the automatic tag. Since tags aren't all in the database, the ro
 by tag after loading the squad.
 
 The roster can be sorted (`?sort=` level, name or last played; `zesquad_core::roster`) after
-filtering: numbers highest first, characters without one last, ties by name (level ties by
-item level first, where the Armory still gives one). Level is the default; there's no item
-level sort since item levels went missing (see `battlenet-api.md`). A line above it counts the members shown, how many
-share the highest level, and the factions. Every roster form posts the filter and sort it came
+filtering: numbers highest first, characters without one last, ties by name. Level is the
+default. Item levels aren't sorted by or shown at all: the Armory stopped giving them, and
+the ones from older profiles would be stale (see `battlenet-api.md`). A line above it counts
+the members shown, how many share the highest level, and the factions. Every roster form posts the filter and sort it came
 from, so the page comes back the same.
 
 A tag's colour is the one picked for it in the squad, else its default: class tags default to

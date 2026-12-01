@@ -503,30 +503,19 @@ impl MemberView {
             added,
             name: format!("{} {}", self.name, self.surname).to_lowercase(),
             level: number(self.profile.level),
-            item_level: number(self.profile.item_level),
             last_played: self.profile.last_login_ms,
         }
     }
 
-    /// Item level and talents, separated by dots; empty parts left out. The guild goes in
-    /// front of it, as a link.
+    /// Talents, tree by tree; empty without any. The guild goes in front of it, as a link.
     #[must_use]
     pub fn details_line(&self) -> String {
-        let p = &self.profile;
-        let talents = p
+        self.profile
             .talents
             .iter()
             .map(|(tree, points)| format!("{tree} {points}"))
             .collect::<Vec<_>>()
-            .join(" / ");
-        [
-            p.item_level.map(|l| format!("item level {l}")),
-            Some(talents).filter(|t| !t.is_empty()),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ")
+            .join(" / ")
     }
 
     #[must_use]
@@ -1177,7 +1166,6 @@ fn example_roster() -> Roster {
                   (name, surname): (&str, &str),
                   (level, race, class, faction): (u64, &str, &str, &str),
                   guild: Option<&str>,
-                  item_level,
                   talents: [(&str, u64); 2],
                   professions: Vec<zesquad_core::armory::Profession>,
                   (hours_ago, tags): (i64, &[&str])| {
@@ -1190,7 +1178,6 @@ fn example_roster() -> Roster {
             faction: Some(faction.into()),
             guild: guild.map(Into::into),
             ruleset: Some("Normal".into()),
-            item_level: Some(item_level),
             last_login_ms: Some((now * 1000) - hours_ago * HOUR_MS),
             talents: talents.iter().map(|(t, p)| ((*t).into(), *p)).collect(),
             professions,
@@ -1220,7 +1207,6 @@ fn example_roster() -> Roster {
             ("Maelis", "Duskwhisper"),
             (60, "Night Elf", "Priest", "ALLIANCE"),
             Some("Lanterns of Ashwood"),
-            58,
             [("Holy", 31), ("Discipline", 20)],
             vec![profession("Tailoring", 300), profession("Enchanting", 285)],
             (2, &["raid", "healer"]),
@@ -1230,7 +1216,6 @@ fn example_roster() -> Roster {
             ("Torvin", "Emberforge"),
             (60, "Dwarf", "Warrior", "ALLIANCE"),
             Some("Lanterns of Ashwood"),
-            61,
             [("Protection", 31), ("Arms", 20)],
             vec![profession("Mining", 300), profession("Blacksmithing", 300)],
             (26, &["raid", "tank"]),
@@ -1240,7 +1225,6 @@ fn example_roster() -> Roster {
             ("Sylra", "Thornbrook"),
             (47, "Gnome", "Mage", "ALLIANCE"),
             None,
-            39,
             [("Frost", 26), ("Arcane", 10)],
             vec![profession("Herbalism", 210)],
             (120, &["alt"]),

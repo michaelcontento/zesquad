@@ -2,7 +2,7 @@
 
 Friend squads for **WoW: Forever**. A squad is a page with a name and the characters you play
 with, each tagged however you like (`raid`, `alts`, `tank`, ...). zesquad looks every character
-up on the Battle.net Armory and shows their level, race, class, guild, item level, talents,
+up on the Battle.net Armory and shows their level, race, class, guild, talents,
 professions, gear, hunter pets and when they last played.
 
 - A squad lives at its own unguessable link (`/s/<random id>`). With logging in on (see below),

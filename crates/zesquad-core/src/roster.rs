@@ -46,9 +46,8 @@ impl Sort {
     }
 
     /// Orders `a` before `b`. Numbers go highest (or most recent) first, and characters the
-    /// Armory hasn't told us the number for go last. Level ties go by item level where it's
-    /// known, then by name, then by when they were added, so the order never depends on how
-    /// the list came in.
+    /// Armory hasn't told us the number for go last. Ties go by name, then by when they were
+    /// added, so the order never depends on how the list came in.
     #[must_use]
     pub fn compare(self, a: &Entry, b: &Entry) -> Ordering {
         let by_name = || a.name.cmp(&b.name).then(a.added.cmp(&b.added));
@@ -60,9 +59,7 @@ impl Sort {
         };
         match self {
             Self::Name => by_name(),
-            Self::Level => highest_first(a.level, b.level)
-                .then(highest_first(a.item_level, b.item_level))
-                .then_with(by_name),
+            Self::Level => highest_first(a.level, b.level).then_with(by_name),
             Self::LastPlayed => highest_first(a.last_played, b.last_played).then_with(by_name),
         }
     }
@@ -76,7 +73,6 @@ pub struct Entry {
     /// Lower case, for comparing.
     pub name: String,
     pub level: Option<i64>,
-    pub item_level: Option<i64>,
     /// Unix milliseconds.
     pub last_played: Option<i64>,
 }
@@ -177,20 +173,6 @@ mod tests {
     }
 
     #[test]
-    fn level_ties_go_by_item_level_where_known() {
-        let with = |added, name: &str, level, item_level| Entry {
-            item_level,
-            ..entry(added, name, level)
-        };
-        let entries = vec![
-            with(0, "abel", Some(60), None),
-            with(1, "bram", Some(60), Some(40)),
-            with(2, "cora", Some(60), Some(55)),
-        ];
-        assert_eq!(sorted(Sort::Level, entries), ["cora", "bram", "abel"]);
-    }
-
-    #[test]
     fn summaries() {
         let c = |level, faction: &str| Counted {
             level,
@@ -219,13 +201,11 @@ mod tests {
             "[a-c]{1,2}",
             prop::option::of(0i64..5),
             prop::option::of(0i64..5),
-            prop::option::of(0i64..5),
         )
-            .prop_map(|(added, name, level, item_level, last_played)| Entry {
+            .prop_map(|(added, name, level, last_played)| Entry {
                 added,
                 name,
                 level,
-                item_level,
                 last_played,
             })
     }

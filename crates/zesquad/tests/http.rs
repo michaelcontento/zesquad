@@ -1311,7 +1311,7 @@ async fn added_characters_get_their_armory_details() {
         "Level 26",
         "Rogue",
         "<span class=\"ruleset\" title=\"Ruleset\">Normal</span>",
-        "&lt;Order of the Lantern&gt;</a> · item level 14 · Combat 17 / Assassination 5",
+        "&lt;Order of the Lantern&gt;</a> · Combat 17 / Assassination 5",
         "href=\"https://www.wowhead.com/forever/item=7997\" target=\"_blank\" rel=\"external noopener\" title=\"On Wowhead\">Red Defias Mask</a>",
         "Skinning 158/225",
         "https://render.worldofwarcraft.com/forever-eu/character/1-avatar.jpg",
@@ -1323,6 +1323,8 @@ async fn added_characters_get_their_armory_details() {
         assert!(page.contains(shown), "missing {shown:?} in {page}");
     }
     assert!(!page.contains("Pets"), "a rogue has no pets section");
+    // The Armory gives item levels only for profiles from before 2026-11-25, so none show.
+    assert!(!page.contains("item level"), "{page}");
 }
 
 #[tokio::test]
@@ -1654,6 +1656,9 @@ async fn a_character_has_a_page() {
     ] {
         assert!(page.contains(shown), "missing {shown:?} in {page}");
     }
+    // No item levels, the character's or its gear's: they're stale where the Armory has them.
+    assert!(!page.contains("item level"), "{page}");
+    assert!(!page.contains("Head · "), "{page}");
     // The newest kept render is the big picture.
     let look = page
         .split(&format!("src=\"{path}/looks/"))
@@ -6044,7 +6049,7 @@ async fn character_cards_link_to_their_guild() {
     let page = app.wait_for(&squad, "Order of the Lantern").await;
     assert!(
         page.contains(&format!(
-            "<a href=\"/g/eu/{GUILD}\" class=\"guild\">&lt;Order of the Lantern&gt;</a> · item level 14"
+            "<a href=\"/g/eu/{GUILD}\" class=\"guild\">&lt;Order of the Lantern&gt;</a> · Combat 17"
         )),
         "{page}"
     );

@@ -369,8 +369,8 @@ launch. Now the path is routed: real characters return data, and unknown ones ge
 - A background job fetches the summary, character-media, equipment, specializations,
   professions and, for hunters, hunter-pets in `profile-forever-{region}` with the app token (5-6
   requests per character, well within the limits), keeps each raw response, and shows level,
-  race, class, faction, guild, item level, last login, avatar, talents, professions, gear and
-  pets. A 404 on the summary shows "not on
+  race, class, faction, guild, last login, avatar, talents, professions, gear and pets (not
+  item levels, see the summary above). A 404 on the summary shows "not on
   the Armory": a typo, or a character that hasn't logged out since it was created.
 - With `ZESQUAD_AUCTIONS`, a second background job follows auction houses 110, 111, 113 and 114
   in EU and US (both factions, PvP and PvE). It reads both dumps of a house about hourly and

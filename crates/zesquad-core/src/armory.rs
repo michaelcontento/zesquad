@@ -103,7 +103,6 @@ pub struct Profile {
     pub guild_slug: Option<String>,
     /// The ruleset the character plays on: `Normal`, `PvP`, `Roleplay` or `Roleplay PvP`.
     pub ruleset: Option<String>,
-    pub item_level: Option<u64>,
     /// Milliseconds since the epoch.
     pub last_login_ms: Option<i64>,
     pub avatar_url: Option<String>,
@@ -169,9 +168,6 @@ impl Profile {
             p.guild = str_at(s, &["guild", "name"]);
             p.guild_slug = str_at(s, &["guild", "slug"]);
             p.ruleset = str_at(s, &["ruleset", "name"]);
-            p.item_level = s["equipped_item_level"]
-                .as_u64()
-                .or_else(|| s["average_item_level"].as_u64());
             p.last_login_ms = s["last_login_timestamp"].as_i64();
         }
         p.avatar_url = docs
@@ -552,7 +548,6 @@ mod tests {
         assert_eq!(p.guild.as_deref(), Some("Order of the Lantern"));
         assert_eq!(p.guild_slug.as_deref(), Some("order-of-the-lantern"));
         assert_eq!(p.ruleset.as_deref(), Some("Normal"));
-        assert_eq!(p.item_level, Some(14));
         assert_eq!(p.last_login_ms, Some(1_794_955_893_000));
         assert_eq!(p.class_key(), "rogue");
     }
@@ -630,13 +625,6 @@ mod tests {
             json!({"specialization_groups": [{}]}),
         );
         assert_eq!(Profile::from_documents(&docs), Profile::default());
-    }
-
-    #[test]
-    fn falls_back_to_average_item_level() {
-        let mut docs = Documents::default();
-        docs.set(Endpoint::Summary, json!({"average_item_level": 9}));
-        assert_eq!(Profile::from_documents(&docs).item_level, Some(9));
     }
 
     fn item(id: u64, slot: &str, quality: &str, level: u64) -> Item {
