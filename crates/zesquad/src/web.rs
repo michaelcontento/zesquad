@@ -2549,6 +2549,8 @@ struct ItemPage {
     span: String,
     /// What to list it at, from what's on sale now and how it sells.
     selling: Option<Selling>,
+    /// What crafting it costs, when its recipe is one priced.
+    crafting: Option<Crafting>,
     /// Its hours of the day over the snapshots kept.
     hours: Option<HoursChart>,
     /// The clock those hours are read on, in full.
@@ -2605,6 +2607,34 @@ struct Selling {
     per_day: Option<String>,
     /// How old the listings are: `25 minutes ago`.
     taken: String,
+}
+
+/// What crafting the item costs and makes, for the few recipes priced
+/// ([`zesquad_core::crafting`]), at the house's lowest listings now.
+struct Crafting {
+    /// `Alchemy 40`.
+    skill: String,
+    makes: u64,
+    rows: Vec<ReagentRow>,
+    cost: Option<Money>,
+    sells_for: Option<Money>,
+    /// Buying the reagents here and selling the product.
+    buying: Option<Figure>,
+    /// Crafting from your own reagents instead of selling them.
+    own: Option<Figure>,
+}
+
+struct ReagentRow {
+    name: String,
+    /// For the `q-<quality>` class; empty when unknown.
+    quality: String,
+    icon: String,
+    href: String,
+    count: u64,
+    /// Where the price is from: `lowest listing` or `vendor`.
+    from: &'static str,
+    each: Option<Money>,
+    total: Option<Money>,
 }
 
 struct Pick {
@@ -2829,6 +2859,7 @@ async fn item_page(
             Resolution::Week => "the last two years, a candle a week".to_owned(),
         },
         selling,
+        crafting: crafting(pool, house, id, current, (res, picked)).await?,
         hours,
         zone: clock.zone.name(),
         zone_guessed: clock.picked.is_none() && clock.browser.is_none(),
@@ -3164,6 +3195,69 @@ fn selling(
         per_day: per_hour.map(|r| sales::rate(r * 24.0)),
         taken: ago(now - taken),
     })
+}
+
+/// What crafting `product` costs in `house` now, if its recipe is one priced; `now` is the
+/// product on sale there, `view` the page's resolution and clock, for links to the reagents.
+async fn crafting(
+    db: &SqlitePool,
+    house: auctions::House,
+    product: u32,
+    now: Option<auctions::ItemPrices>,
+    view: (candles::Resolution, Option<&Zone>),
+) -> Result<Option<Crafting>> {
+    use zesquad_core::crafting::{self as craft, Source};
+    let Some(recipe) = craft::recipe_for(product) else {
+        return Ok(None);
+    };
+    let ids: Vec<u32> = recipe.reagents.iter().map(|r| r.item).collect();
+    let found = db::items_by_id(db, &ids).await?;
+    let vendor = db::buy_prices(db, &ids).await?;
+    let mut lowest = HashMap::new();
+    for r in recipe.reagents {
+        if r.source == Source::AuctionHouse
+            && let Some((_, p)) = db::item_now(db, house.region, house.id, r.item).await?
+        {
+            lowest.insert(r.item, p.min_price);
+        }
+    }
+    let costing = craft::cost(
+        recipe,
+        |r| match r.source {
+            Source::AuctionHouse => lowest.get(&r.item).copied(),
+            Source::Vendor => vendor.get(&r.item).copied(),
+        },
+        now.map(|p| p.min_price),
+    );
+    let rows = costing
+        .reagents
+        .iter()
+        .map(|(r, each)| {
+            let f = found.iter().find(|f| f.id == r.item);
+            ReagentRow {
+                name: f.map_or_else(|| format!("Item {}", r.item), |f| f.name.clone()),
+                quality: f.map_or_else(String::new, |f| items::quality_class(&f.quality)),
+                icon: items::icon_url(f.and_then(|f| f.icon), 36),
+                href: item_href(r.item, house, view.0, view.1),
+                count: r.count,
+                from: match r.source {
+                    Source::AuctionHouse => "lowest listing",
+                    Source::Vendor => "vendor",
+                },
+                each: each.map(Money::from_copper),
+                total: each.map(|p| Money::from_copper(p.saturating_mul(r.count))),
+            }
+        })
+        .collect();
+    Ok(Some(Crafting {
+        skill: format!("{} {}", recipe.profession, recipe.skill),
+        makes: recipe.makes,
+        rows,
+        cost: costing.cost.map(Money::from_copper),
+        sells_for: costing.sells_for.map(Money::from_copper),
+        buying: costing.buying.map(Figure::signed),
+        own: costing.own.map(Figure::signed),
+    }))
 }
 
 /// The hours of the day laid out, with each hour's and each cell's tooltip.

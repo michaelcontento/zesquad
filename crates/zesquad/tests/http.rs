@@ -4409,6 +4409,110 @@ async fn sales_are_estimated_from_auctions_gone_by_the_next_dump() {
 }
 
 #[tokio::test]
+async fn a_crafted_items_page_prices_its_reagents() {
+    use zesquad::db;
+    let app = app_with_auctions(true, None, true).await;
+    app.wait_for("/auctions", "1 in neither, 5 with icons.")
+        .await;
+    let db = app.db().await;
+    // Cerulean Dye (2 Frilled Lichen and an Empty Vial) and Mooncloth (2 Felcloth), with the
+    // dye and lichen on sale in EU house 110 and the vial's vendor price in its item data.
+    for (id, name, json) in [
+        (249_409, "Cerulean Dye", serde_json::json!({})),
+        (249_399, "Frilled Lichen", serde_json::json!({})),
+        (
+            3371,
+            "Empty Vial",
+            serde_json::json!({"purchase_price": 20, "purchase_quantity": 5}),
+        ),
+        (14342, "Mooncloth", serde_json::json!({})),
+    ] {
+        sqlx::query(
+            "INSERT INTO items (id, fetched_at, source, name, quality, json)
+             VALUES (?, ?, 'forever', ?, 'COMMON', ?)",
+        )
+        .bind(id)
+        .bind(db::now())
+        .bind(name)
+        .bind(json.to_string())
+        .execute(&db)
+        .await
+        .unwrap();
+    }
+    let at = db::latest_snapshot_at(&db, Region::Eu, 110)
+        .await
+        .unwrap()
+        .unwrap();
+    for (item, min) in [(249_409, 9_378), (249_399, 4_200), (14342, 100_000)] {
+        sqlx::query(
+            "INSERT INTO auction_snapshots
+                 (region, house, at, item, min_price, median_price, quantity, auctions)
+             VALUES ('eu', 110, ?, ?, ?, ?, 10, 3)",
+        )
+        .bind(at)
+        .bind(item)
+        .bind(min)
+        .bind(min)
+        .execute(&db)
+        .await
+        .unwrap();
+    }
+    let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let panel = |page: &str| {
+        let start = page.find(r#"<section class="panel crafting">"#)?;
+        let panel = &page[start..];
+        Some(squash(&text_of(
+            &panel[..panel.find("</section>").unwrap()],
+        )))
+    };
+
+    // The lichen at 42s, two of them; the vial 4c (20c for 5). 84s 4c in all, against 93s 78c
+    // for the dye: 89s 10c after the 5% cut, 5s 6c more. From your own lichen, which would
+    // have fetched 39s 90c each after the cut, it's 9s 26c more than selling them.
+    let (_, page) = app.get("/auctions/items/249409?region=eu&house=110").await;
+    let text = panel(&page).expect("a crafting panel");
+    assert!(text.starts_with("Crafting it Alchemy 40 "), "{text}");
+    assert!(
+        text.contains("Frilled Lichen lowest listing 2 42 s 84 s Empty Vial vendor 1 4 c 4 c"),
+        "{text}"
+    );
+    assert!(text.contains("Reagents 84 s 4 c"), "{text}");
+    assert!(
+        text.contains("Sells for (lowest listing) 93 s 78 c"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Profit buying the reagents 5 s 6 c"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Gain over selling your own reagents 9 s 26 c"),
+        "{text}"
+    );
+    assert!(
+        page.contains(r#"href="/auctions/items/249399?region=eu&#38;house=110&#38;res=hour""#),
+        "{page}"
+    );
+
+    // Felcloth isn't on sale: no profit to work out.
+    let (_, page) = app.get("/auctions/items/14342?region=eu&house=110").await;
+    let text = panel(&page).expect("a crafting panel");
+    assert!(text.contains("Tailoring 250"), "{text}");
+    assert!(
+        text.contains("Item 14256 lowest listing 2 not on sale"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Profit buying the reagents unknown"),
+        "{text}"
+    );
+
+    // An item without a recipe priced has no panel.
+    let (_, page) = app.get("/auctions/items/2589?region=eu&house=110").await;
+    assert_eq!(panel(&page), None);
+}
+
+#[tokio::test]
 async fn the_auction_page_is_linked_and_says_when_collecting_is_off() {
     let app = app(false).await;
     let (_, home) = app.get("/").await;

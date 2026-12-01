@@ -72,6 +72,35 @@
   {%- endif %}
 </section>
 
+{%- if let Some(c) = crafting %}
+<section class="panel crafting">
+  <h2>Crafting it</h2>
+  <p class="line sub">{{ c.skill }}{% if c.makes > 1 %} · makes {{ c.makes }}{% endif %}</p>
+  <div class="table-wrap">
+  <table class="data reagents">
+    <thead><tr><th>Reagent</th><th class="num">Count</th><th class="num">Each</th><th class="num">Total</th></tr></thead>
+    <tbody>
+      {%- for r in c.rows %}
+      <tr>
+        <th scope="row"><span class="item"><img class="item-icon{% if !r.quality.is_empty() %} q-{{ r.quality }}{% endif %}" src="{{ r.icon }}" width="18" height="18" alt="" loading="lazy"><span class="item-text"><a href="{{ r.href }}"{% if !r.quality.is_empty() %} class="q-{{ r.quality }}"{% endif %}>{{ r.name }}</a><span class="sub">{{ r.from }}</span></span></span></th>
+        <td class="num">{{ r.count }}</td>
+        <td class="num">{% if let Some(m) = r.each %}{% call coins(m) %}{% endcall %}{% else %}not on sale{% endif %}</td>
+        <td class="num">{% if let Some(m) = r.total %}{% call coins(m) %}{% endcall %}{% endif %}</td>
+      </tr>
+      {%- endfor %}
+    </tbody>
+    <tfoot>
+      <tr><th scope="row" colspan="3">Reagents</th><td class="num">{% if let Some(m) = c.cost %}{% call coins(m) %}{% endcall %}{% else %}unknown{% endif %}</td></tr>
+      <tr><th scope="row" colspan="3">Sells for (lowest listing{% if c.makes > 1 %}, all {{ c.makes }}{% endif %})</th><td class="num">{% if let Some(m) = c.sells_for %}{% call coins(m) %}{% endcall %}{% else %}not on sale{% endif %}</td></tr>
+      <tr class="profit"><th scope="row" colspan="3">Profit buying the reagents</th><td class="num {% if let Some(f) = c.buying %}{{ f.class }}{% endif %}">{% if let Some(f) = c.buying %}{{ f.text }}{% if let Some(m) = f.money %}{% call coins(m) %}{% endcall %}{% endif %}{% else %}unknown{% endif %}</td></tr>
+      <tr class="profit"><th scope="row" colspan="3">Gain over selling your own reagents</th><td class="num {% if let Some(f) = c.own %}{{ f.class }}{% endif %}">{% if let Some(f) = c.own %}{{ f.text }}{% if let Some(m) = f.money %}{% call coins(m) %}{% endcall %}{% endif %}{% else %}unknown{% endif %}</td></tr>
+    </tfoot>
+  </table>
+  </div>
+  <p class="hint">At this house's lowest listings now, per craft, after the auction house's 5% cut of each sale (Classic's; not verified on Forever) and before deposits. The gain over selling your own reagents compares the product's sale with what the reagents would have fetched, so it's the one to read if you farmed them.</p>
+</section>
+{%- endif %}
+
 <section class="panel candles">
   <h2>Typical price, units on sale and units sold</h2>
   {%- if let Some(ch) = chart %}

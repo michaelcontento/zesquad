@@ -3647,6 +3647,27 @@ pub async fn items_by_id(db: &SqlitePool, ids: &[u32]) -> anyhow::Result<Vec<Fou
     .await?)
 }
 
+/// What vendors charge for one of each of `ids` that has a price, copper: the item data's
+/// `purchase_price` for its `purchase_quantity`. Only meaningful for items vendors sell; the
+/// data has a price for most items whether or not any vendor does.
+///
+/// # Errors
+///
+/// On database errors.
+pub async fn buy_prices(db: &SqlitePool, ids: &[u32]) -> anyhow::Result<HashMap<u32, u64>> {
+    let rows: Vec<(u32, i64)> = sqlx::query_as(
+        "SELECT id, json_extract(json, '$.purchase_price')
+                    / MAX(COALESCE(json_extract(json, '$.purchase_quantity'), 1), 1)
+         FROM items
+         WHERE id IN (SELECT value FROM json_each(?))
+           AND json_extract(json, '$.purchase_price') > 0",
+    )
+    .bind(serde_json::to_string(ids)?)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|(id, p)| (id, uint(p))).collect())
+}
+
 // ---- auction overview ----
 
 /// What a vendor pays for each item that can be sold, by item.

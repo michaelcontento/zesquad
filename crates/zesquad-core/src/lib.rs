@@ -7,6 +7,7 @@ pub mod archive;
 pub mod armory;
 pub mod auctions;
 pub mod candles;
+pub mod crafting;
 pub mod discord;
 pub mod guild;
 pub mod history;

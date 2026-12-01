@@ -488,3 +488,8 @@ h2.section { font-size: 1.1rem; margin: 1.5rem 0 .25rem; }
   .actions button.quiet { padding: .4rem .8rem; }
   .overview .summary { flex-basis: 100%; }
 }
+.panel.crafting { padding: 1rem; margin-bottom: 1rem; }
+.panel.crafting > .sub { margin: -.25rem 0 .5rem; }
+.reagents tfoot th { font-weight: 400; color: var(--muted); text-align: right; }
+.reagents tfoot tr.profit th { color: inherit; font-weight: 600; }
+.reagents tfoot tr.profit td { font-weight: 600; }

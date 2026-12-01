@@ -257,6 +257,10 @@ overview's filters.
   at, fast, typical and patient, from the house's latest auctions (the packed listings kept to
   estimate sales, unpacked for the page) and the item's sales over the two weeks kept, with
   the cheapest of what's on sale as a ladder.
+- Crafting it (`zesquad_core::crafting`, see [`crafting.md`](crafting.md)): for a few recipes
+  picked by hand, the reagents at the house's lowest listings (or a vendor's price, from the
+  item data's `purchase_price`), what the product sells for, and the profit after the house's
+  cut, buying the reagents or using your own.
 - Under it, the item now in every followed house, each linking to its chart.
 
 ### Sales

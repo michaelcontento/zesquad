@@ -290,6 +290,9 @@ Tried with our client on the EU host, 2026-11-25:
   `item_subclass {id, name}`, `inventory_type {type, name}`, `level`, `required_level`,
   `sell_price` and `purchase_price` (copper), `is_stackable`, `is_equippable`, a `media` link
   and a `preview_item` tooltip. `crates/zesquad-core/fixtures/item.json` is Light Leather (2318).
+- `purchase_price` is there whether or not a vendor sells the item: Light Leather, which none
+  does, has 60 (with `purchase_quantity` 1). So it's only a vendor's price for items known to be
+  sold by one, such as vials.
 - **About 7,600 items** were on sale in EU and US houses 110 and 113 together: 6,174 in the item
   dumps and 1,426 commodities. 1,234 of them have ids over 100,000, items new with Forever.
 - **About 41% aren't in Forever's item data**: 62 of 150 random ids answered 404 (the forum
