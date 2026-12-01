@@ -2,6 +2,12 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.12.01
+
+### Features
+
+- **web**: Show what crafting cerulean dye, arcanite and mooncloth makes ([60ebc76](https://github.com/tinnet/zesquad/commit/60ebc76684b5b85b876a6e0b3ebc417a5b963d04))
+
 ## 2026.11.30.6
 
 ### Features
