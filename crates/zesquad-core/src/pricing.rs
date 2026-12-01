@@ -221,8 +221,9 @@ pub fn shown(len: usize, head: usize, picked: &[usize]) -> Vec<Shown> {
     for i in (0..head.min(len)).chain(picked.iter().copied().filter(|&i| i < len)) {
         keep[i] = true;
     }
-    for i in 1..len.saturating_sub(1) {
-        if keep[i - 1] && !keep[i] && keep[i + 1] {
+    // A gap of one, at the start too, is shown instead.
+    for i in 0..len.saturating_sub(1) {
+        if (i == 0 || keep[i - 1]) && !keep[i] && keep[i + 1] {
             keep[i] = true;
         }
     }
@@ -441,6 +442,9 @@ mod tests {
         // Right after the head, or picked twice: no gap.
         assert_eq!(shown(20, 3, &[3, 3]), [Step(0), Step(1), Step(2), Step(3)]);
         assert_eq!(shown(0, 3, &[0]), []);
+        // Without a head, a gap of one before the first pick is shown too.
+        assert_eq!(shown(5, 0, &[1]), [Step(0), Step(1)]);
+        assert_eq!(shown(5, 0, &[2]), [Gap { from: 0, to: 2 }, Step(2)]);
     }
 
     proptest! {
