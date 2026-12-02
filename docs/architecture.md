@@ -333,7 +333,11 @@ character loses the automatic tag. Since tags aren't all in the database, the ro
 by tag after loading the squad.
 
 A typed tag's key the squad already has keeps the spelling it was first given there: adding
-`TANK` where there's a `tank` adds `tank` (`db::insert_tag`). Other squads keep their own.
+`TANK` where there's a `tank` adds `tank` (`db::insert_tag`). Other squads keep their own. Tags added to a
+character that are too long are reported in its row, open, with what was typed kept to
+shorten; the others are added (`split_tags`). A character the Armory hasn't answered for can
+have its name fixed in its row (`/s/{squad}/characters/{id}/name`): same row, tags and page,
+counted as added then.
 
 On the roster, a character's row shows only its typed tags; the automatic ones are the words
 of its line (race, class, faction), which link to the roster filtered by them. The filter shows

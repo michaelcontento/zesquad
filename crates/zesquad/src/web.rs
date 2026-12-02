@@ -34,7 +34,7 @@ use zesquad_core::sales;
 use zesquad_core::sparkline::{Sparkline, sparkline};
 use zesquad_core::tags::{self, CharacterTag, Colour, TagGroup};
 use zesquad_core::time_of_day::{self, Zone};
-use zesquad_core::{CharacterName, Region, SquadName, Tag, parse_tags};
+use zesquad_core::{CharacterName, MAX_TAG, Region, SquadName, Tag, parse_tags, split_tags};
 
 use crate::db;
 use crate::ranking::{self, Ranked};
@@ -113,6 +113,7 @@ pub fn router(state: AppState) -> Router {
         .route("/s/{squad}/tags/{tag}/colour", post(set_colour))
         .route("/s/{squad}/characters/{id}/delete", post(remove_character))
         .route("/s/{squad}/characters/{id}/refresh", post(refresh))
+        .route("/s/{squad}/characters/{id}/name", post(rename_character))
         .route("/s/{squad}/c/{page}", get(character_page))
         .route("/s/{squad}/c/{page}/looks/{look}", get(character_look))
         .route("/s/{squad}/c/{page}/card.png", get(character_card))
@@ -794,6 +795,18 @@ impl Roster {
             Some((last, [])) => last.clone(),
             Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
         }
+    }
+
+    /// What went wrong on character `id`'s row, if that's where it went wrong.
+    #[must_use]
+    pub fn row_error(&self, id: i64) -> Option<&RowError> {
+        self.form.row_error.as_ref().filter(|e| e.id == id)
+    }
+
+    /// What went wrong with character `id`'s `field` form.
+    #[must_use]
+    pub fn field_error(&self, id: i64, field: &str) -> Option<&RowError> {
+        self.row_error(id).filter(|e| e.field == field)
     }
 
     /// The filter is on an automatic tag, so its group is opened.
@@ -1771,18 +1784,27 @@ async fn rename(
 #[derive(Default)]
 pub struct Outcome {
     pub error: Option<String>,
+    /// What went wrong on one character's row, shown there.
+    pub row_error: Option<RowError>,
     /// The character just added, to say so by the form.
     pub added: Option<String>,
     pub character_input: String,
     pub tags_input: String,
 }
 
+/// A form on one character's row that didn't fully work: which character, why, and what
+/// was typed to try again with.
+pub struct RowError {
+    pub id: i64,
+    /// Which of the row's forms: `tags` or `name`.
+    pub field: &'static str,
+    pub message: String,
+    pub input: String,
+}
+
 impl Outcome {
-    fn error(message: String) -> Self {
-        Self {
-            error: Some(message),
-            ..Self::default()
-        }
+    fn failed(&self) -> bool {
+        self.error.is_some() || self.row_error.is_some()
     }
 }
 
@@ -1797,7 +1819,7 @@ async fn respond(
 ) -> Result<Response> {
     let filter = tag_filter(view.filter.clone());
     let sort = Sort::parse(view.sort.as_deref());
-    let failed = outcome.error.is_some();
+    let failed = outcome.failed();
     if !htmx && !failed {
         let query = view_query(filter.as_deref(), sort);
         return Ok(
@@ -2098,12 +2120,28 @@ async fn add_tags(
     Form(form): Form<TagsForm>,
 ) -> Result<Response> {
     let squad = &access.squad;
-    let outcome = match parse_tags(&form.tags) {
-        Ok(tags) => {
-            db::add_tags(&state.db, &squad.id, path.id, &tags).await?;
-            Outcome::default()
+    // The tags that are fine are added; the rest stay in the row's input to shorten.
+    let (tags, rejected) = split_tags(&form.tags);
+    db::add_tags(&state.db, &squad.id, path.id, &tags).await?;
+    let outcome = if rejected.is_empty() {
+        Outcome::default()
+    } else {
+        Outcome {
+            row_error: Some(RowError {
+                id: path.id,
+                field: "tags",
+                message: format!(
+                    "Not added: tags are at most {MAX_TAG} characters.{}",
+                    if tags.is_empty() {
+                        ""
+                    } else {
+                        " The others were."
+                    }
+                ),
+                input: rejected.join(", "),
+            }),
+            ..Outcome::default()
         }
-        Err(e) => Outcome::error(e.to_string()),
     };
     respond(&state, htmx, &nav, access, &form.view, outcome).await
 }
@@ -2204,6 +2242,47 @@ async fn refresh(
     db::request_refresh(&state.db, &squad.id, path.id).await?;
     state.wake.notify_one();
     respond(&state, htmx, &nav, access, &form.view, Outcome::default()).await
+}
+
+#[derive(Deserialize)]
+struct RenameForm {
+    #[serde(default)]
+    character: String,
+    #[serde(flatten)]
+    view: ViewForm,
+}
+
+/// A character's name fixed, typically one the Armory didn't know: its tags stay.
+async fn rename_character(
+    State(state): State<AppState>,
+    CanEdit(access): CanEdit,
+    Path(path): Path<CharacterPath>,
+    htmx: Htmx,
+    nav: Nav,
+    Form(form): Form<RenameForm>,
+) -> Result<Response> {
+    let squad = &access.squad;
+    let error = match form.character.parse::<CharacterName>() {
+        Ok(character) => {
+            if db::rename_character(&state.db, &squad.id, path.id, &character).await? {
+                state.wake.notify_one();
+                None
+            } else {
+                Some(format!("{character} is already in this squad"))
+            }
+        }
+        Err(e) => Some(e.to_string()),
+    };
+    let outcome = Outcome {
+        row_error: error.map(|message| RowError {
+            id: path.id,
+            field: "name",
+            message,
+            input: form.character,
+        }),
+        ..Outcome::default()
+    };
+    respond(&state, htmx, &nav, access, &form.view, outcome).await
 }
 
 // ---- a character's page ----

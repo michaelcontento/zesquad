@@ -21,7 +21,7 @@
     {% endif %}
     {% match m.status %}
     {% when Status::NotFound %}
-    <p class="line status">Not on the Armory: check the spelling, or log the character out once so Battle.net publishes it.</p>
+    <p class="line status">Not on the Armory: check the spelling{% if roster.editable %} (fix it under Details){% endif %}, or log the character out once so Battle.net publishes it.</p>
     {% when Status::Failed %}
     <p class="line status">Couldn't reach the Armory{% if let Some(checked) = m.checked %} ({{ checked }}){% endif %}{% if m.has_profile %}, so this is what it said before{% endif %}; trying again soon.</p>
     {% when Status::Pending %}
@@ -53,7 +53,8 @@
 
   {%- let details = m.details_line() %}
   {% if roster.editable || m.has_details() || !details.is_empty() || m.armory_link.is_some() %}
-  <details class="more">
+  {%- let row_error = roster.row_error(*m.id) %}
+  <details class="more"{% if row_error.is_some() %} open{% endif %}>
     <summary><span>Details</span><span class="visually-hidden"> for {{ m.name }} {{ m.surname }}</span></summary>
     <div class="more-body">
       {% if !details.is_empty() || m.profile.ruleset.is_some() || m.armory_link.is_some() %}
@@ -88,11 +89,32 @@
       {% endif %}
 
       {% if roster.editable %}
+      {%- if m.unresolved() %}
+      {%- let name_error = roster.field_error(*m.id, "name") %}
+      <form method="post" action="{{ base }}/characters/{{ m.id }}/name" class="fix-name row"
+        hx-post="{{ base }}/characters/{{ m.id }}/name" hx-target="#roster" hx-swap="outerHTML">
+        <input type="hidden" name="filter" value="{{ roster.filter_value() }}"><input type="hidden" name="sort" value="{{ roster.sort_value() }}">
+        <label class="grow"><span class="fix-label">Fix the name; the tags stay</span>
+          <input name="character" placeholder="Name-Surname" autocomplete="off" required
+            value="{% if let Some(e) = name_error %}{{ e.input }}{% else %}{{ m.name }}-{{ m.surname }}{% endif %}"
+            {%- if name_error.is_some() %} aria-invalid="true" aria-describedby="name-error-{{ m.id }}" autofocus{% endif %}>
+        </label>
+        <button type="submit" class="quiet">Look up</button>
+      </form>
+      {%- if let Some(e) = name_error %}
+      <p class="error" role="alert" id="name-error-{{ m.id }}">{{ e.message }}</p>
+      {%- endif %}
+      {%- endif %}
+      {%- let tags_error = roster.field_error(*m.id, "tags") %}
       <div class="manage">
         <form method="post" action="{{ base }}/characters/{{ m.id }}/tags" class="add-tag"
           hx-post="{{ base }}/characters/{{ m.id }}/tags" hx-target="#roster" hx-swap="outerHTML">
           <input type="hidden" name="filter" value="{{ roster.filter_value() }}"><input type="hidden" name="sort" value="{{ roster.sort_value() }}">
-          <input name="tags" placeholder="Add tags, comma-separated" aria-label="Add tags to {{ m.name }}" autocomplete="off" required>
+          <input name="tags" placeholder="Add tags, comma-separated" aria-label="Add tags to {{ m.name }}" autocomplete="off" required
+            {%- if let Some(e) = tags_error %} value="{{ e.input }}" aria-invalid="true" aria-describedby="tags-error-{{ m.id }}" autofocus{% endif %}>
+          {%- if let Some(e) = tags_error %}
+          <p class="error" role="alert" id="tags-error-{{ m.id }}">{{ e.message }}</p>
+          {%- endif %}
         </form>
         <div class="actions">
           {% if roster.armory_enabled %}

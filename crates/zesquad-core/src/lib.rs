@@ -35,4 +35,4 @@ pub mod time_of_day;
 
 pub use name::{CharacterName, NameError};
 pub use region::{Region, RegionError};
-pub use text::{SquadName, Tag, TextError, parse_tags};
+pub use text::{MAX_TAG, SquadName, Tag, TextError, parse_tags, split_tags};

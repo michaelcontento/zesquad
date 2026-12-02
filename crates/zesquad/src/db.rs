@@ -1269,6 +1269,50 @@ pub async fn add_character(
     Ok(true)
 }
 
+/// Gives a squad's character another name, keeping its tags and page, and queues the new name
+/// for the Armory; it counts as added now. `false` when the squad already has a character by
+/// that name.
+///
+/// # Errors
+///
+/// On database errors.
+#[tracing::instrument(skip_all)]
+pub async fn rename_character(
+    db: &SqlitePool,
+    squad_id: &str,
+    id: i64,
+    character: &CharacterName,
+) -> anyhow::Result<bool> {
+    let mut tx = begin_write(db).await?;
+    let renamed = sqlx::query(
+        "UPDATE characters SET name = ?, surname = ?, char_key = ?, added_at = ?
+         WHERE squad_id = ? AND id = ?",
+    )
+    .bind(character.name())
+    .bind(character.surname())
+    .bind(character.key())
+    .bind(now())
+    .bind(squad_id)
+    .bind(id)
+    .execute(&mut *tx)
+    .await;
+    match renamed {
+        Err(sqlx::Error::Database(e)) if e.is_unique_violation() => return Ok(false),
+        other => other?,
+    };
+    sqlx::query(
+        "INSERT INTO armory (region, char_key)
+         SELECT region, char_key FROM characters WHERE squad_id = ? AND id = ?
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(squad_id)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
 async fn insert_tag(
     tx: &mut sqlx::SqliteConnection,
     character_id: i64,

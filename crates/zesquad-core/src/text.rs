@@ -3,7 +3,8 @@
 use std::fmt;
 
 const MAX_SQUAD_NAME: usize = 64;
-const MAX_TAG: usize = 32;
+/// The longest a tag can be, in characters.
+pub const MAX_TAG: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TextError {
@@ -115,10 +116,36 @@ pub fn parse_tags(s: &str) -> Result<Vec<Tag>, TextError> {
     Ok(tags)
 }
 
+/// [`parse_tags`], keeping what it can: the tags that are fine, and the parts too long to be
+/// one, trimmed, in the order typed.
+#[must_use]
+pub fn split_tags(s: &str) -> (Vec<Tag>, Vec<String>) {
+    let mut tags: Vec<Tag> = Vec::new();
+    let mut rejected = Vec::new();
+    for part in s.split(',') {
+        match Tag::new(part) {
+            Ok(Some(tag)) if !tags.contains(&tag) => tags.push(tag),
+            Ok(_) => {}
+            Err(_) => rejected.push(tidy(part)),
+        }
+    }
+    (tags, rejected)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn splitting_keeps_the_good_tags() {
+        let long = "x".repeat(33);
+        let (tags, rejected) = split_tags(&format!("raid, {long} ,tank, raid"));
+        let labels: Vec<_> = tags.iter().map(Tag::label).collect();
+        assert_eq!(labels, ["raid", "tank"]);
+        assert_eq!(rejected, [long]);
+        assert_eq!(split_tags(" , "), (Vec::new(), Vec::new()));
+    }
 
     #[test]
     fn squad_names_are_tidied() {

@@ -2280,7 +2280,7 @@ async fn polling_waits_while_someone_is_typing() {
     assert!(
         roster.contains(
             "hx-trigger=\"every 3s [!this.querySelector('input:not([type=hidden]):focus, \
-             input:not([type=hidden]):not(:placeholder-shown), details.more[open]')]\""
+             input:not([type=hidden]):not(:placeholder-shown):not(details *), details.more[open]')]\""
         ),
         "{roster}"
     );
@@ -2825,6 +2825,113 @@ async fn a_bad_tag_colour_is_explained() {
             .post(&format!("{squad}/tags/%20/colour"), &[("colour", colour)])
             .await;
         assert_eq!(r.status(), StatusCode::NOT_FOUND, "blank tag with {colour}");
+    }
+}
+
+#[tokio::test]
+async fn a_bad_tag_is_explained_on_its_row_and_the_good_ones_kept() {
+    let app = app(false).await;
+    let squad = app.squad("Raiders").await;
+    app.add(&squad, "Aldric-Thornwood", "").await;
+    let id = member_id(&app.get(&squad).await.1, 0);
+    let long = "x".repeat(33);
+    let (status, roster) = app
+        .htmx(
+            &format!("{squad}/characters/{id}/tags"),
+            &[("tags", &format!("raid, {long}"))],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        chip(&roster, "raid").is_some(),
+        "the good one is added: {roster}"
+    );
+    let row = roster.split(&format!("id=\"member-{id}\"")).nth(1).unwrap();
+    for shown in [
+        "<details class=\"more\" open>",
+        &format!("value=\"{long}\" aria-invalid=\"true\" aria-describedby=\"tags-error-{id}\""),
+        "Not added: tags are at most 32 characters. The others were.",
+    ] {
+        assert!(row.contains(shown), "missing {shown:?} in {row}");
+    }
+    assert!(
+        !roster
+            .split("<ul class=\"members\">")
+            .next()
+            .unwrap()
+            .contains("role=\"alert\""),
+        "not above the roster: {roster}"
+    );
+    // Without htmx, the page comes back with the same.
+    let r = app
+        .post(&format!("{squad}/characters/{id}/tags"), &[("tags", &long)])
+        .await;
+    assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn a_misspelled_name_is_fixed_and_keeps_its_tags() {
+    let app = app(true).await;
+    let squad = app.squad("Raiders").await;
+    app.add(&squad, "Bryn-Ashvale", "").await;
+    app.add(&squad, "Aldric-Thornwod", "raid, tank").await;
+    let page = app.wait_for(&squad, "Not on the Armory").await;
+    // Its Details offers to fix the name.
+    let n = member_names(&page)
+        .iter()
+        .position(|name| *name == "Aldric")
+        .unwrap();
+    let id = member_id(&page, n);
+    let link = character_page(&page, n);
+    assert!(
+        page.contains(&format!("action=\"{squad}/characters/{id}/name\"")),
+        "{page}"
+    );
+    assert!(page.contains("value=\"Aldric-Thornwod\""), "{page}");
+
+    // A name that isn't one, or one the squad has, is explained by the form, as typed.
+    let (_, roster) = app
+        .htmx(
+            &format!("{squad}/characters/{id}/name"),
+            &[("character", "Aldric")],
+        )
+        .await;
+    assert!(
+        roster.contains("aria-describedby=\"name-error-"),
+        "{roster}"
+    );
+    assert!(roster.contains("value=\"Aldric\""), "{roster}");
+    let (_, roster) = app
+        .htmx(
+            &format!("{squad}/characters/{id}/name"),
+            &[("character", "bryn-ashvale")],
+        )
+        .await;
+    assert!(
+        roster.contains("Bryn-Ashvale is already in this squad"),
+        "{roster}"
+    );
+
+    let r = app
+        .post(
+            &format!("{squad}/characters/{id}/name"),
+            &[("character", "aldric-thornwood")],
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::SEE_OTHER);
+    let page = app.wait_for(&squad, "Night Elf").await;
+    assert_eq!(
+        character_page(&page, 0),
+        link,
+        "same page, now first by level"
+    );
+    let (_, character) = app.get(&link).await;
+    assert!(
+        character.contains("Aldric <span class=\"surname\">Thornwood</span>"),
+        "{character}"
+    );
+    for tag in ["raid", "tank"] {
+        assert!(chip(&page, tag).is_some(), "{tag} kept: {page}");
     }
 }
 
