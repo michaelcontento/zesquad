@@ -1725,6 +1725,18 @@ pub async fn store(
             .bind(&body)
             .execute(&mut *tx)
             .await?;
+            // Worn items get a row like auctioned ones, so the item sync finds their icons.
+            if endpoint == Endpoint::Equipment {
+                sqlx::query(
+                    "INSERT OR IGNORE INTO items (id)
+                     SELECT json_extract(i.value, '$.item.id')
+                     FROM json_each(?, '$.equipped_items') i
+                     WHERE json_type(i.value, '$.item.id') = 'integer'",
+                )
+                .bind(&body)
+                .execute(&mut *tx)
+                .await?;
+            }
         }
     }
     tx.commit().await?;
@@ -3654,6 +3666,26 @@ pub async fn items_by_id(db: &SqlitePool, ids: &[u32]) -> anyhow::Result<Vec<Fou
     .bind(serde_json::to_string(ids)?)
     .fetch_all(db)
     .await?)
+}
+
+/// The icons known for `ids`, by item id; items without one are left out.
+///
+/// # Errors
+///
+/// On database errors.
+#[tracing::instrument(skip_all)]
+pub async fn item_icons(db: &SqlitePool, ids: &[u64]) -> anyhow::Result<HashMap<u64, u32>> {
+    let rows: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT id, icon FROM items
+         WHERE id IN (SELECT value FROM json_each(?)) AND icon IS NOT NULL",
+    )
+    .bind(serde_json::to_string(ids)?)
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(id, icon)| Some((u64::try_from(id).ok()?, u32::try_from(icon).ok()?)))
+        .collect())
 }
 
 /// What vendors charge for one of each of `ids` that has a price, copper: the item data's

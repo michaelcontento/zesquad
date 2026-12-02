@@ -20,40 +20,72 @@
 <p class="crumbs"><a href="{{ squad_base() }}">{{ squad_name }}</a> › {{ m.name }} {{ m.surname }}</p>
 
 <section class="char-head class-{{ m.class_key }}">
-  <div class="grow">
-    <h1 class="char-name">{{ m.name }} <span class="surname">{{ m.surname }}</span></h1>
+  <span class="portrait big">{% if let Some(url) = p.avatar_url %}<img src="{{ url }}" alt="" width="72" height="72">{% endif %}</span>
+  <div class="who">
+    <div class="title-line">
+      <h1 class="char-name">{{ m.name }} <span class="surname">{{ m.surname }}</span></h1>
+      {%- if let Some(guild) = p.guild %}
+      {% if let Some(link) = m.guild_link %}<a href="{{ link }}" class="guild" title="{{ guild }}">&lt;{{ guild }}&gt;</a>{% else %}<span class="guild" title="{{ guild }}">&lt;{{ guild }}&gt;</span>{% endif %}
+      {%- endif %}
+    </div>
     {% if m.has_profile %}
     <p class="line">
-      {% if let Some(level) = p.level %}Level {{ level }}{% endif %}
-      {% if let Some(race) = p.race %}{{ race }}{% endif %}
-      {% if let Some(class) = p.class %}<span class="class">{{ class }}</span>{% endif %}
-      {% if let Some(faction) = p.faction %}<span class="faction {{ faction|lower }}">{{ faction|lower }}</span>{% endif %}
-      {% if let Some(ruleset) = p.ruleset %}<span class="ruleset" title="Ruleset">{{ ruleset }}</span>{% endif %}
+      {%- if let Some(level) = p.level %}Level {{ level }}{% endif %}
+      {%- if let Some(race) = p.race %} {{ race }}{% endif %}
+      {%- if let Some(class) = p.class %} <span class="class">{{ class }}</span>{% endif %}
+      {%- if let Some(faction) = p.faction %} <span class="faction {{ faction|lower }}">{{ faction|lower }}</span>{% endif %}
+      {%- if let Some(ruleset) = p.ruleset %} <span class="ruleset" title="Ruleset">{{ ruleset }}</span>{% endif %}
+      {%- if let Some(gain) = m.level_gain %} <span class="gain" title="Levels gained in the last {{ CHANGES_DAYS }} days">+{{ gain }} level{% if *gain != 1 %}s{% endif %} this week</span>{% endif %}
     </p>
     {% endif %}
-    <p class="line sub">
-      {%- if let Some(guild) = p.guild %}{% if let Some(link) = m.guild_link %}<a href="{{ link }}" class="guild">&lt;{{ guild }}&gt;</a>{% else %}&lt;{{ guild }}&gt;{% endif %} · {% endif %}
-      {%- if let Some(seen) = m.last_login %}last played {{ seen }}{% if m.armory_link.is_some() %} · {% endif %}{% endif %}
+    {% match m.status %}
+    {% when Status::NotFound %}
+    <p class="line status">Not on the Armory: check the spelling, or log the character out once so Battle.net publishes it. A misspelled one can be removed on <a href="{{ squad_base() }}">{{ squad_name }}</a> and added again.</p>
+    {% when Status::Failed %}
+    <p class="line status">Couldn't reach the Armory{% if let Some(checked) = m.checked %} ({{ checked }}){% endif %}{% if m.has_profile %}, so this is what it said before{% endif %}; trying again soon.</p>
+    {% when Status::Pending %}
+    <p class="line status">{% if m.has_profile %}Updating from{% else %}Looking up on{% endif %} the Armory…</p>
+    {% when Status::Found %}
+    {% endmatch %}
+    {%- let freshness = freshness() %}
+    {% if !freshness.is_empty() || m.armory_link.is_some() %}<p class="line sub">
+      {{- freshness }}{% if !freshness.is_empty() && m.armory_link.is_some() %} · {% endif %}
       {%- if let Some(link) = m.armory_link %}<a href="{{ link }}" class="armory" target="_blank" rel="external noopener" title="This character on Blizzard's Armory">Armory<span aria-hidden="true"> ↗</span></a>{% endif -%}
-    </p>
+    </p>{% endif %}
+    {%- let typed = m.typed_tags() %}
+    {%- if !typed.is_empty() %}
+    <div class="tags head-tags">
+      {%- for c in typed %}
+      <a href="{{ tag_link(c.tag.key) }}" class="chip{{ c.paint.class() }}" style="{{ c.paint.style() }}">{{ c.tag.label }}</a>
+      {%- endfor %}
+    </div>
+    {%- endif %}
   </div>
+  {%- if m.has_profile %}
+  <div class="since">
+    <p class="since-label">Since {{ squad_name }} added {{ m.name }}, <span class="nowrap">{{ since.added }}</span></p>
+    {%- let figures = since.figures() %}
+    <p class="since-figures">{% if figures.is_empty() %}Nothing new yet{% else %}{{ figures.join(" · ") }}{% endif %}</p>
+  </div>
+  {%- endif %}
 </section>
 
-{% if !m.has_profile %}
-<p class="empty">Nothing from the Armory yet.</p>
-{% endif %}
-
+<div class="story">
 {% if m.has_profile %}
-<section class="sheet class-{{ m.class_key }}" aria-label="Gear">
+<section class="sheet class-{{ m.class_key }}" aria-labelledby="gear-heading">
+  <h2 id="gear-heading" class="visually-hidden">Gear</h2>
   {%- for column in doll %}
   <ul class="slots slots-{{ loop.index }}">
     {%- for s in column %}
     {%- if let Some(i) = s.item %}
-    <li class="slot q-{{ i.quality }}"><i class="icon" aria-hidden="true"></i><span class="n">
+    <li class="slot q-{{ i.quality }}">
+      {%- if let Some(src) = s.icon %}<img class="icon" src="{{ src }}" alt="" width="32" height="32" loading="lazy">{% else %}<i class="icon" aria-hidden="true"></i>{% endif -%}
+      <span class="n">
       {%- if let Some(url) = i.wowhead_url() %}<a href="{{ url }}" target="_blank" rel="external noopener" title="On Wowhead">{{ i.name }}</a>{% else %}{{ i.name }}{% endif -%}
-      <span class="s">{{ s.slot }}</span></span></li>
+      {%- if s.new %} <span class="new-mark" title="First worn in the last {{ CHANGES_DAYS }} days">new</span>{% endif -%}
+      <span class="visually-hidden">, </span><span class="s">{{ s.slot }}</span></span></li>
     {%- else %}
-    <li class="slot empty"><i class="icon" aria-hidden="true"></i><span class="n">Empty<span class="s">{{ s.slot }}</span></span></li>
+    <li class="slot empty"><i class="icon" aria-hidden="true"></i><span class="n"><span class="s">{{ s.slot }}</span><span class="visually-hidden">: empty</span></span></li>
     {%- endif %}
     {%- endfor %}
   </ul>
@@ -62,7 +94,29 @@
   {%- endif %}
   {%- endfor %}
 </section>
+{% endif %}
 
+<section class="panel history class-{{ m.class_key }}">
+  <h2>History</h2>
+  <p class="hint history-note">From when {{ squad_name }} added {{ m.name }}: Battle.net keeps no history, so zesquad does.</p>
+  <ol class="timeline">
+    {% for e in history %}
+    <li class="{{ e.kind }}"><span class="when">{{ e.when }}</span><i class="dot" aria-hidden="true"></i><span class="what">{{ e.text }}
+      {%- for i in e.gear %}{% if !loop.first %},{% endif %} <span class="q-{{ i.quality }}">{% if let Some(url) = i.wowhead_url() %}<a href="{{ url }}" target="_blank" rel="external noopener">{{ i.name }}</a>{% else %}{{ i.name }}{% endif %}</span>{% endfor %}</span></li>
+    {% endfor %}
+  </ol>
+  {% if looks.len() > 1 %}
+  <h2>Looks</h2>
+  <div class="looks">
+    {% for l in looks %}
+    <figure class="look"><a href="{{ l.url }}" title="Full size"><img src="{{ l.url }}" alt="{{ m.name }} at {{ l.caption }}" loading="lazy"></a><figcaption>{{ l.caption }}</figcaption></figure>
+    {% endfor %}
+  </div>
+  {% endif %}
+</section>
+</div>
+
+{% if m.has_profile %}
 <div class="char-grid">
   {% if !professions.is_empty() %}
   <section class="panel">
@@ -82,26 +136,9 @@
     {% for t in talents %}
     <div class="bar"><div class="top">{{ t.tree }} <span>{{ t.points }}</span></div><div class="track"><i class="fill" style="width: {{ t.pct }}%"></i></div></div>
     {% endfor %}
+    <p class="hint">Out of {{ TALENT_TREE_MAX }} points a tree.</p>
   </section>
   {% endif %}
 </div>
 {% endif %}
-
-<section class="panel history class-{{ m.class_key }}">
-  <h2>History</h2>
-  <ol class="timeline">
-    {% for e in history %}
-    <li class="{{ e.kind }}"><span class="when">{{ e.when }}</span><i class="dot" aria-hidden="true"></i><span class="what">{{ e.text }}
-      {%- for i in e.gear %}{% if !loop.first %},{% endif %} <span class="q-{{ i.quality }}">{% if let Some(url) = i.wowhead_url() %}<a href="{{ url }}" target="_blank" rel="external noopener">{{ i.name }}</a>{% else %}{{ i.name }}{% endif %}</span>{% endfor %}</span></li>
-    {% endfor %}
-  </ol>
-  {% if looks.len() > 1 %}
-  <h2>Looks</h2>
-  <div class="looks">
-    {% for l in looks %}
-    <figure class="look"><img src="{{ l.url }}" alt="" loading="lazy"><figcaption>{{ l.caption }}</figcaption></figure>
-    {% endfor %}
-  </div>
-  {% endif %}
-</section>
 {% endblock %}

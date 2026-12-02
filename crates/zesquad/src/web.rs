@@ -2221,7 +2221,9 @@ struct CharacterPage {
     professions: Vec<ProfessionView>,
     talents: Vec<TalentView>,
     history: Vec<EntryView>,
-    /// Every kept render, oldest first; the newest is the big picture.
+    /// What the history adds up to, for the header.
+    since: SinceView,
+    /// Every kept render, newest first; the newest is the big picture.
     looks: Vec<LookView>,
     /// The link-preview card, where previews may name the character.
     card: Option<CardMeta>,
@@ -2235,9 +2237,37 @@ impl CharacterPage {
     /// The big picture: the newest kept render, or else the avatar.
     fn picture(&self) -> Option<String> {
         self.looks
-            .last()
+            .first()
             .map(|l| l.url.clone())
             .or_else(|| self.m.profile.avatar_url.clone())
+    }
+
+    /// "played 1 day ago · updated 3 minutes ago": when the character last played and when the
+    /// Armory last answered for it; empty with neither.
+    fn freshness(&self) -> String {
+        let updated = self
+            .m
+            .checked
+            .as_ref()
+            .filter(|_| self.m.has_profile)
+            .map(|checked| format!("updated {checked}"));
+        self.m
+            .last_login
+            .as_ref()
+            .map(|seen| format!("played {seen}"))
+            .into_iter()
+            .chain(updated)
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+
+    /// The squad's page filtered by a tag.
+    fn tag_link(&self, key: &str) -> String {
+        format!(
+            "{}{}",
+            self.squad_base(),
+            view_query(Some(key), Sort::default())
+        )
     }
 
     fn has_render(&self) -> bool {
@@ -2248,6 +2278,37 @@ impl CharacterPage {
 struct SlotView {
     slot: &'static str,
     item: Option<zesquad_core::armory::Item>,
+    /// The item's icon, once the item sync has found it.
+    icon: Option<String>,
+    /// First worn in the last [`CHANGES_DAYS`] days.
+    new: bool,
+}
+
+/// Since the squad added a character: when, and what changed.
+struct SinceView {
+    added: String,
+    /// The level then and now, when it went up.
+    levels: Option<(u64, u64)>,
+    new_items: usize,
+    /// "Expert Skinning", "Mastered Tailoring": the newest step per profession.
+    crafts: Vec<String>,
+}
+
+impl SinceView {
+    /// The changes, in a few words each; empty when nothing changed.
+    fn figures(&self) -> Vec<String> {
+        let items = match self.new_items {
+            0 => None,
+            1 => Some("1 new item".to_owned()),
+            n => Some(format!("{n} new items")),
+        };
+        self.levels
+            .map(|(from, to)| format!("Level {from} → {to}"))
+            .into_iter()
+            .chain(items)
+            .chain(self.crafts.iter().cloned())
+            .collect()
+    }
 }
 
 struct ProfessionView {
@@ -2296,6 +2357,9 @@ fn day(at: i64, now: i64) -> String {
     }
 }
 
+/// The most talent points a tree can hold: all 51 a level 60 character has.
+const TALENT_TREE_MAX: u64 = 51;
+
 /// How many history entries the page shows.
 const HISTORY_SHOWN: usize = 60;
 
@@ -2325,15 +2389,59 @@ async fn character_page(
 ) -> Result<CharacterPage> {
     let squad = &access.squad;
     let now = db::now();
-    let (character, m) = character_of(&state, squad, &path.page, now).await?;
-    let (doll, professions, talents) = sheet(&m.profile);
+    let (character, mut m) = character_of(&state, squad, &path.page, now).await?;
+    let week_ago = now - CHANGES_DAYS * 86_400;
+    let then = db::levels_since(&state.db, &squad.id, week_ago)
+        .await?
+        .get(&character.id)
+        .copied();
+    m.level_gain = m
+        .profile
+        .level
+        .zip(then)
+        .map(|(now, then)| now.saturating_sub(then))
+        .filter(|gain| *gain > 0);
+    let (mut doll, professions, talents) = sheet(&m.profile);
     let kept = db::character_snapshots(&state.db, character.region, &character.key).await?;
     let history = history_view(&kept, (character.added_at, &squad.name), now);
+    let entries = zesquad_core::history::history(
+        &kept.levels,
+        &kept.equipment,
+        &kept.professions,
+        character.added_at,
+    );
+    let new = zesquad_core::history::new_since(&entries, week_ago);
+    let worn: Vec<u64> = m.profile.gear.iter().filter_map(|i| i.id).collect();
+    let icons = db::item_icons(&state.db, &worn).await?;
+    for slot in doll.iter_mut().flatten() {
+        if let Some(id) = slot.item.as_ref().and_then(|i| i.id) {
+            slot.icon = icons.get(&id).map(|icon| items::icon_url(Some(*icon), 36));
+            slot.new = new.contains(&id);
+        }
+    }
+    let summary = zesquad_core::history::summarise(&entries);
+    let since = SinceView {
+        added: day(character.added_at, now),
+        levels: level_at(&kept.levels, character.added_at)
+            .zip(m.profile.level)
+            .filter(|(from, to)| to > from),
+        new_items: summary.new_items,
+        crafts: summary
+            .crafts
+            .iter()
+            .map(|c| match c.step {
+                zesquad_core::armory::CraftStep::Mastered => format!("Mastered {}", c.profession),
+                zesquad_core::armory::CraftStep::Rank(rank) => {
+                    format!("{rank} {}", c.profession)
+                }
+            })
+            .collect(),
+    };
     let base = character_path(&squad.id, &m.page_id);
     let renders = db::renders(&state.db, character.region, &character.key).await?;
     let visible = visible_renders(renders, character.added_at);
     let newest = visible.first().map(|r| r.id);
-    let mut looks: Vec<LookView> = visible
+    let looks: Vec<LookView> = visible
         .into_iter()
         .map(|r| LookView {
             url: format!("{base}/looks/{}.png", r.id),
@@ -2347,7 +2455,6 @@ async fn character_page(
             .join(" · "),
         })
         .collect();
-    looks.reverse();
     let card = (squad.visibility != Visibility::Private)
         .then(|| {
             let shown = character_card_of(&m, &squad.name, None);
@@ -2369,6 +2476,7 @@ async fn character_page(
         professions,
         talents,
         history,
+        since,
         looks,
         card,
     })
@@ -2399,14 +2507,16 @@ async fn character_of(
     Ok((character, m))
 }
 
-/// The character's level at `at`: the last one seen by then, or else the first seen after
-/// (a character is added before its first fetch).
+/// The character's level at `at`: the last one seen before then, or else the first seen from
+/// then on (a character is added before its first fetch).
 fn level_at(levels: &[(i64, u64)], at: i64) -> Option<u64> {
+    // Seconds are coarse: a refresh in the second it was added comes after, as in
+    // `db::levels_since`.
     levels
         .iter()
         .rev()
-        .find(|(seen, _)| *seen <= at)
-        .or(levels.first())
+        .find(|(seen, _)| *seen < at)
+        .or_else(|| levels.iter().find(|(seen, _)| *seen >= at))
         .map(|(_, level)| *level)
 }
 
@@ -2420,6 +2530,8 @@ fn sheet(profile: &Profile) -> ([Vec<SlotView>; 3], Vec<ProfessionView>, Vec<Tal
             .map(|(slot, item)| SlotView {
                 slot,
                 item: item.cloned(),
+                icon: None,
+                new: false,
             })
             .collect()
     });
@@ -2436,19 +2548,13 @@ fn sheet(profile: &Profile) -> ([Vec<SlotView>; 3], Vec<ProfessionView>, Vec<Tal
             max_pct: pct(p.max, ARTISAN_MAX),
         })
         .collect();
-    let most = profile
-        .talents
-        .iter()
-        .map(|t| t.1)
-        .max()
-        .unwrap_or_default();
     let talents = profile
         .talents
         .iter()
         .map(|(tree, points)| TalentView {
             tree: tree.clone(),
             points: *points,
-            pct: pct(*points, most),
+            pct: pct(*points, TALENT_TREE_MAX),
         })
         .collect();
     (doll, professions, talents)

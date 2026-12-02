@@ -79,10 +79,103 @@ pub fn history(
     entries
 }
 
+/// What some history adds up to, for a line about it: how many items were put on for the first
+/// time, and the newest step in each profession, newest first.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Summary {
+    pub new_items: usize,
+    pub crafts: Vec<Craft>,
+}
+
+/// Sums up `entries`, newest first as [`history`] gives them.
+#[must_use]
+pub fn summarise(entries: &[Entry]) -> Summary {
+    let mut summary = Summary::default();
+    for entry in entries {
+        match &entry.event {
+            Event::Levelled { .. } => {}
+            Event::Geared { gear } => summary.new_items += gear.len(),
+            Event::Crafted { craft } => {
+                if !summary
+                    .crafts
+                    .iter()
+                    .any(|c| c.profession == craft.profession)
+                {
+                    summary.crafts.push(craft.clone());
+                }
+            }
+        }
+    }
+    summary
+}
+
+/// The ids of the items in `entries` put on at `since` or later.
+#[must_use]
+pub fn new_since(entries: &[Entry], since: i64) -> HashSet<u64> {
+    entries
+        .iter()
+        .filter(|e| e.at >= since)
+        .flat_map(|e| match &e.event {
+            Event::Geared { gear } => gear.iter().filter_map(|i| i.id).collect(),
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::armory::CraftStep;
+
+    #[test]
+    fn sums_up_items_and_the_newest_step_per_profession() {
+        let craft = |profession: &str, step| Entry {
+            at: 0,
+            event: Event::Crafted {
+                craft: Craft {
+                    profession: profession.into(),
+                    step,
+                },
+            },
+        };
+        let entries = [
+            craft("Tailoring", CraftStep::Rank("Artisan")),
+            Entry {
+                at: 50,
+                event: Event::Geared {
+                    gear: vec![item(1, "rare"), item(2, "uncommon")],
+                },
+            },
+            Entry {
+                at: 40,
+                event: Event::Levelled { level: 30 },
+            },
+            craft("Tailoring", CraftStep::Rank("Expert")),
+            craft("Mining", CraftStep::Rank("Journeyman")),
+            Entry {
+                at: 10,
+                event: Event::Geared {
+                    gear: vec![item(3, "rare")],
+                },
+            },
+        ];
+        let summary = summarise(&entries);
+        assert_eq!(summary.new_items, 3);
+        let crafts: Vec<(&str, CraftStep)> = summary
+            .crafts
+            .iter()
+            .map(|c| (c.profession.as_str(), c.step))
+            .collect();
+        assert_eq!(
+            crafts,
+            [
+                ("Tailoring", CraftStep::Rank("Artisan")),
+                ("Mining", CraftStep::Rank("Journeyman"))
+            ]
+        );
+        assert_eq!(new_since(&entries, 20), HashSet::from([1, 2]));
+        assert_eq!(summarise(&[]), Summary::default());
+    }
 
     fn item(id: u64, quality: &str) -> Item {
         Item {

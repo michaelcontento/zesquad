@@ -384,9 +384,21 @@ there is one; `armory::doll`), shows professions as bars to 300 with the rank's 
 and talents per tree. Its history (`zesquad_core::history`) is told from the snapshots: each
 level reached, uncommon or better gear never worn before, and profession ranks, after the
 squad adding the character at its level then; the newest 60 are shown. Below it, the renders
-kept since, and the newest ("Looks"), served from `armory_renders` at `/s/{squad}/c/{id}/looks/{render}.png` with
-a year's private cache, since a kept render never changes. Roster names and Discord card
-titles link to it.
+kept since, newest first like the history ("Looks"), served from `armory_renders` at
+`/s/{squad}/c/{id}/looks/{render}.png` with a year's private cache, since a kept render never
+changes; each links to itself at full size. Roster names and Discord card titles link to it.
+
+The page leads with that story, since it's what the Armory can't show: the header sums it up
+(the level then and now, how many items were new, the newest step in each profession:
+`history::summarise`), next to what the squad row says (levels this week, its tags) and how
+fresh the data is (when the Armory last answered, and the row's status lines). The history
+sits beside the sheet, or above it on narrow screens. Gear first worn in the last week is
+marked new. Talent bars run to 51, the points a level 60 has, so trees compare across
+characters. Worn items get a row in `items` when an equipment document is stored, so the
+item sync finds their icons as it does for auctioned ones (only while auctions are followed);
+until then a slot is an empty frame in the item's quality. A squad row's Details links here
+instead of repeating gear and professions; the front page's example, which has no pages,
+keeps them.
 
 A squad page shows its full link in a field with a **Copy link** button (`static/share.js`; the
 button stays hidden without script). The link is built from the request's `X-Forwarded-Host`

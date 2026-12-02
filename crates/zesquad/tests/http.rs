@@ -1314,8 +1314,7 @@ async fn added_characters_get_their_armory_details() {
         "<span class=\"ruleset\" title=\"Ruleset\">Normal</span>",
         "&lt;Order of the Lantern&gt;</a>",
         "Talents Combat 17 / Assassination 5",
-        "href=\"https://www.wowhead.com/forever/item=7997\" target=\"_blank\" rel=\"external noopener\" title=\"On Wowhead\">Red Defias Mask</a>",
-        "Skinning 158/225",
+        ">Gear, professions and history<span aria-hidden=\"true\"> →</span></a>",
         "https://render.worldofwarcraft.com/forever-eu/character/1-avatar.jpg",
         "class-rogue",
         "href=\"https://worldofwarcraft.blizzard.com/en-gb/forever/eu/armory/character/aldric-thornwood\"",
@@ -1327,6 +1326,18 @@ async fn added_characters_get_their_armory_details() {
     assert!(!page.contains("Pets"), "a rogue has no pets section");
     // The Armory gives item levels only for profiles from before 2026-11-25, so none show.
     assert!(!page.contains("item level"), "{page}");
+    // Gear and professions are on the character's page, not repeated on the squad's.
+    assert!(!page.contains("Red Defias Mask"), "{page}");
+    let (_, character) = app.get(&character_page(&page, 0)).await;
+    for shown in [
+        "href=\"https://www.wowhead.com/forever/item=7997\" target=\"_blank\" rel=\"external noopener\" title=\"On Wowhead\">Red Defias Mask</a>",
+        "<span class=\"rank\">Expert</span> · 158 / 225",
+    ] {
+        assert!(
+            character.contains(shown),
+            "missing {shown:?} in {character}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -1712,6 +1723,85 @@ async fn a_character_has_a_page() {
 }
 
 #[tokio::test]
+async fn a_characters_page_opens_on_what_changed() {
+    let app = app(true).await;
+    let squad = app.squad("Raiders").await;
+    app.add(&squad, "Aldric-Thornwood", "raid").await;
+    let page = app.wait_for(&squad, "Level 26").await;
+    let member = member_id(&page, 0);
+    app.fake.level.store(27, Ordering::SeqCst);
+    app.fake.gear.lock().unwrap().push(equipped(
+        9001,
+        "Gloves of the Quiet Lantern",
+        "Hands",
+        "rare",
+    ));
+    app.post(&format!("{squad}/characters/{member}/refresh"), &[])
+        .await;
+    let page = app.wait_for(&squad, "Level 27").await;
+
+    // Worn items are queued for the item sync, which finds their icons.
+    let db = app.db().await;
+    let queued: Vec<i64> = sqlx::query_scalar("SELECT id FROM items ORDER BY id")
+        .fetch_all(&db)
+        .await
+        .unwrap();
+    assert!(
+        queued.contains(&7997) && queued.contains(&9001),
+        "{queued:?}"
+    );
+    sqlx::query("UPDATE items SET icon = 135000 WHERE id = 9001")
+        .execute(&db)
+        .await
+        .unwrap();
+
+    let (_, character) = app.get(&character_page(&page, 0)).await;
+    for shown in [
+        // The squad row's signals come along.
+        ">+1 level this week</span>",
+        &format!("<a href=\"{squad}?tag=raid\" class=\"chip\" style=\"\">raid</a>"),
+        // How fresh it is, and what changed since the squad added it.
+        "updated just now",
+        "<p class=\"since-label\">Since Raiders added Aldric, <span class=\"nowrap\">today</span></p>",
+        "<p class=\"since-figures\">Level 26 → 27 · 1 new item</p>",
+        "From when Raiders added Aldric: Battle.net keeps no history, so zesquad does.",
+        // The new gloves: their icon, and marked new.
+        "src=\"https://render.worldofwarcraft.com/forever-eu/icons/36/135000.jpg\"",
+        ">Gloves of the Quiet Lantern</a> <span class=\"new-mark\"",
+        // Talents out of a whole tree, not the biggest one.
+        "<p class=\"hint\">Out of 51 points a tree.</p>",
+        "Combat <span>17</span></div><div class=\"track\"><i class=\"fill\" style=\"width: 33%\">",
+    ] {
+        assert!(
+            character.contains(shown),
+            "missing {shown:?} in {character}"
+        );
+    }
+    assert!(
+        !character.contains(">Red Defias Mask</a> <span class=\"new-mark\""),
+        "worn since before isn't new: {character}"
+    );
+}
+
+#[tokio::test]
+async fn a_character_the_armory_does_not_know_says_so_on_its_page() {
+    let app = app(true).await;
+    let squad = app.squad("Raiders").await;
+    app.add(&squad, "Nobody-Atall", "").await;
+    let page = app.wait_for(&squad, "Not on the Armory").await;
+    let (_, character) = app.get(&character_page(&page, 0)).await;
+    assert!(
+        character.contains("Not on the Armory: check the spelling")
+            && character.contains(&format!("removed on <a href=\"{squad}\">Raiders</a>")),
+        "{character}"
+    );
+    assert!(
+        !character.contains("since-figures"),
+        "nothing to sum up: {character}"
+    );
+}
+
+#[tokio::test]
 async fn a_squad_sees_nothing_from_before_it_added_a_character() {
     let app = app(true).await;
     // One squad has had the character for a while: levelled, new gear, a new look.
@@ -1733,13 +1823,13 @@ async fn a_squad_sees_nothing_from_before_it_added_a_character() {
     let (_, first_page) = app.get(&character_page(&page, 0)).await;
     assert!(first_page.contains("Reached level 27"), "{first_page}");
     assert!(first_page.contains(">Looks<"), "{first_page}");
-    // The oldest look comes first in the strip.
+    // Newest first, like the history: the oldest look comes last in the strip.
     let old_look = first_page
         .split(">Looks<")
         .nth(1)
         .unwrap()
         .split("/looks/")
-        .nth(1)
+        .last()
         .and_then(|s| s.split('"').next())
         .unwrap()
         .to_owned();
@@ -2138,13 +2228,19 @@ async fn armory_details_stay_while_refreshing_and_after_a_failure() {
 
     let page = app.wait_for(&squad, "what it said before").await;
     assert!(page.contains("Couldn't reach the Armory"), "{page}");
+    for shown in ["Level 26", "Rogue", "Order of the Lantern"] {
+        assert!(page.contains(shown), "missing {shown:?} in {page}");
+    }
+    let (_, character) = app.get(&character_page(&page, 0)).await;
     for shown in [
-        "Level 26",
-        "Rogue",
-        "Order of the Lantern",
+        "Couldn't reach the Armory",
+        "what it said before",
         "Red Defias Mask",
     ] {
-        assert!(page.contains(shown), "missing {shown:?} in {page}");
+        assert!(
+            character.contains(shown),
+            "missing {shown:?} in {character}"
+        );
     }
 }
 

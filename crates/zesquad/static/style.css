@@ -23,8 +23,9 @@
   --priest-text: #747474; --shaman-text: var(--shaman); --mage-text: #157f9e;
   --warlock-text: var(--warlock); --druid-text: #bd5800;
   /* Item quality */
-  --q-poor: #8a8a8a; --q-common: var(--text); --q-uncommon: #1a8c00; --q-rare: #0062c4;
-  --q-epic: #8a2fd0; --q-legendary: #c96500;
+  /* Poor, uncommon and legendary a shade darker than the game's, for 4.5:1 on the card. */
+  --q-poor: #757575; --q-common: var(--text); --q-uncommon: #198800; --q-rare: #0062c4;
+  --q-epic: #8a2fd0; --q-legendary: #b75c00;
   color-scheme: light dark;
 }
 
@@ -483,11 +484,27 @@ h2.section { font-size: 1.1rem; margin: 1.5rem 0 .25rem; }
 
 /* A character's page: header, character sheet around the render, bars, history. */
 .crumbs { margin: 1rem 0 .5rem; color: var(--muted); font-size: .9rem; }
+/* The header: the portrait framed in the class colour, who they are and how fresh that is, and
+   on the right what changed since the squad added them. */
 .char-head {
-  display: flex; gap: 1rem; align-items: flex-end;
-  background: var(--card); border: 1px solid var(--line); border-top: 4px solid var(--class, var(--line));
-  border-radius: .6rem; padding: 1rem 1.25rem;
+  display: flex; gap: 1.25rem; align-items: center;
+  background: var(--card); border: 1px solid var(--line); border-radius: .6rem; padding: 1rem 1.25rem;
 }
+.portrait.big { width: 4.5rem; height: 4.5rem; border-width: 3px; border-radius: .7rem; align-self: start; }
+.char-head .who { flex: 1; min-width: 0; }
+.char-head .line { margin: .1rem 0 0; }
+.char-head .line.status { color: var(--muted); font-size: .9rem; }
+.char-head .title-line .guild { font-size: .95rem; }
+.head-tags { justify-content: flex-start; margin-top: .45rem; }
+.since {
+  align-self: stretch; flex: 0 1 17rem; border-left: 1px solid var(--line); padding-left: 1.25rem;
+  display: flex; flex-direction: column; justify-content: center;
+}
+.since p { margin: 0; }
+.since-label { color: var(--muted); font-size: .8rem; }
+.nowrap { white-space: nowrap; }
+.char-head .gain { margin-left: 0; }
+.since-figures { font-size: 1.05rem; margin-top: .2rem !important; font-variant-numeric: tabular-nums; }
 .char-name { margin: 0; font-size: 1.8rem; line-height: 1.15; }
 .char-head .surname { font-weight: 400; color: var(--muted); }
 .sheet {
@@ -503,8 +520,13 @@ h2.section { font-size: 1.1rem; margin: 1.5rem 0 .25rem; }
 .slot { display: flex; align-items: center; gap: .6rem; padding: .3rem .4rem; border-radius: .4rem; min-height: 2.6rem; }
 .slots-2 .slot { flex-direction: row-reverse; text-align: right; }
 .slot .icon {
-  flex: none; width: 2rem; height: 2rem; border-radius: .35rem;
+  flex: none; width: 2rem; height: 2rem; border-radius: .35rem; box-sizing: border-box;
   border: 2px solid currentColor; background: color-mix(in srgb, currentColor 12%, var(--card));
+}
+img.icon { display: block; object-fit: cover; }
+.new-mark {
+  margin-left: .3rem; color: var(--up); font-size: .65rem; font-weight: 700;
+  letter-spacing: .05em; text-transform: uppercase; white-space: nowrap;
 }
 .slot .n { font-size: .9rem; line-height: 1.2; font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
 .slot .n a { color: inherit; text-decoration: none; }
@@ -522,7 +544,16 @@ h2.section { font-size: 1.1rem; margin: 1.5rem 0 .25rem; }
 .char-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); gap: 1rem; margin-top: 1rem; }
 .panel { background: var(--card); border: 1px solid var(--line); border-radius: .6rem; padding: 1rem 1.25rem; }
 .panel h2 { font-size: 1rem; margin: 0 0 .6rem; }
-.panel.history { margin-top: 1rem; }
+/* The story beside the sheet; under the header on narrow screens. */
+.story { display: grid; grid-template-columns: minmax(0, 1fr) 19rem; gap: 1rem; margin-top: 1rem; align-items: start; }
+.story .sheet { margin-top: 0; }
+.story > .history:only-child { grid-column: 1 / -1; }
+@media (min-width: 52.01rem) {
+  .story .sheet { grid-template-columns: 1fr 8rem 1fr; }
+  .story .history .timeline li { grid-template-columns: 4.6rem 1.25rem 1fr; }
+  .story .looks .look img { height: 5.5rem; }
+}
+.history-note { margin: -.35rem 0 .6rem !important; }
 .panel .timeline + h2 { margin-top: 1.25rem; }
 .panel .hint { margin: .5rem 0 0; font-size: .8rem; }
 .bar { margin: .55rem 0; }
@@ -546,10 +577,25 @@ h2.section { font-size: 1.1rem; margin: 1.5rem 0 .25rem; }
 .timeline .what a { color: inherit; }
 .looks { display: flex; gap: .75rem; overflow-x: auto; padding-bottom: .25rem; }
 .look { flex: none; margin: 0; text-align: center; font-size: .75rem; color: var(--muted); }
+.look a { display: block; border-radius: .5rem; }
 .look img {
   display: block; height: 7rem; margin: 0 auto .2rem; padding: .3rem; border-radius: .5rem;
   background: color-mix(in srgb, var(--class, var(--line)) 10%, var(--bg));
 }
+@media (max-width: 52rem) {
+  .story { grid-template-columns: 1fr; }
+  .story .history { order: -1; }
+  .char-head { flex-wrap: wrap; }
+  .since { flex-basis: 100%; border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: .75rem; }
+}
+@media (max-width: 30rem) {
+  /* The name gets the width; the guild goes under it. */
+  .char-head { gap: .9rem; }
+  .portrait.big { width: 3.5rem; height: 3.5rem; }
+  .char-head .title-line { flex-wrap: wrap; row-gap: 0; }
+  .char-name { font-size: 1.5rem; }
+}
+
 @media (max-width: 40rem) {
   /* The render on top, then both columns of gear as one list. */
   .sheet { grid-template-columns: 1fr; }
