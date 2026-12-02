@@ -2394,6 +2394,35 @@ async fn armory_data_tags_characters_automatically() {
 }
 
 #[tokio::test]
+async fn a_tag_keeps_its_first_spelling_across_the_squad() {
+    let app = app(false).await;
+    let squad = app.squad("Raiders").await;
+    let other = app.squad("Others").await;
+    app.add(&squad, "Aldric-Thornwood", "Main Tank").await;
+    app.add(&squad, "Bryn-Ashvale", "").await;
+    app.add(&other, "Cora-Vale", "MAIN TANK").await;
+    let (_, page) = app.get(&squad).await;
+    let bryn = member_id(&page, 1);
+    app.post(
+        &format!("{squad}/characters/{bryn}/tags"),
+        &[("tags", "main TANK")],
+    )
+    .await;
+
+    let (_, page) = app.get(&squad).await;
+    assert_eq!(
+        members(&page).matches(">Main Tank</a>").count(),
+        2,
+        "both spelled the first way: {page}"
+    );
+    assert!(!page.contains("main TANK"), "{page}");
+    assert!(
+        app.get(&other).await.1.contains(">MAIN TANK</a>"),
+        "other squads keep their own"
+    );
+}
+
+#[tokio::test]
 async fn picking_and_resetting_tag_colours() {
     let app = app(false).await;
     let squad = app.squad("Raiders").await;

@@ -332,6 +332,9 @@ the Armory also gives is shown once, as automatic, and comes back as a typed one
 character loses the automatic tag. Since tags aren't all in the database, the roster filters
 by tag after loading the squad.
 
+A typed tag's key the squad already has keeps the spelling it was first given there: adding
+`TANK` where there's a `tank` adds `tank` (`db::insert_tag`). Other squads keep their own.
+
 The roster can be sorted (`?sort=` level, name or last played; `zesquad_core::roster`) after
 filtering: numbers highest first, characters without one last, ties by name. Level is the
 default. Item levels aren't sorted by or shown at all: the Armory stopped giving them, and

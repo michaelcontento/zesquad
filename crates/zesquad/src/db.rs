@@ -1274,8 +1274,15 @@ async fn insert_tag(
     character_id: i64,
     tag: &Tag,
 ) -> anyhow::Result<()> {
+    // A tag the squad already has keeps the spelling it was first given, everywhere.
     sqlx::query(
-        "INSERT INTO character_tags (character_id, tag_key, label) VALUES (?, ?, ?)
+        "INSERT INTO character_tags (character_id, tag_key, label)
+         VALUES (?1, ?2, COALESCE(
+             (SELECT t.label FROM character_tags t JOIN characters c ON c.id = t.character_id
+              WHERE t.tag_key = ?2
+                AND c.squad_id = (SELECT squad_id FROM characters WHERE id = ?1)
+              ORDER BY t.rowid LIMIT 1),
+             ?3))
          ON CONFLICT DO NOTHING",
     )
     .bind(character_id)
