@@ -2,6 +2,30 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.12.01
+
+### Features
+
+- **web**: Show a character's picture and details when their page is shared ([59c4c75](https://github.com/tinnet/zesquad/commit/59c4c75bee07607308af07b2ba0bc29ee3bd1163))
+
+### Fixes
+
+- **db**: Trace condensing auction days again ([6486d6f](https://github.com/tinnet/zesquad/commit/6486d6f018ab6b0ce977d98f5765e5c6ac429729))
+- **db**: Trace the vendor price lookup in item pages ([0531105](https://github.com/tinnet/zesquad/commit/0531105561733daacab8e90069170d62a9888c6e))
+- **core**: Price crafts at absurd prices without overflowing ([d33e04d](https://github.com/tinnet/zesquad/commit/d33e04d18993d92f724a0e414baf9ccb9eb84084))
+- **web**: Weigh a vendor's price against a sale after the house's cut ([1af6f35](https://github.com/tinnet/zesquad/commit/1af6f35205fc0953934c5137f648972893247857))
+- **web**: Suggest no listing price when everything is dearer than buyers pay ([2029195](https://github.com/tinnet/zesquad/commit/20291959ac636c064883477146814f6a76817645))
+- **web**: Leave the listing panel out for gear ([94b7ccc](https://github.com/tinnet/zesquad/commit/94b7ccc68721bc6565a2201155471a72f1b6c02a))
+
+### Performance
+
+- **web**: Decode a house's listings off the threads serving pages ([c87290d](https://github.com/tinnet/zesquad/commit/c87290d538be68c792c22e4500857bcbad0b0d27))
+- **web**: Query four houses at a time for the auctions page ([19fb95c](https://github.com/tinnet/zesquad/commit/19fb95c09525ccca03b5ddd0815043448b7ee47d))
+
+### Documentation
+
+- Say the listing panel weighs the cut against a vendor's price ([d22e9bf](https://github.com/tinnet/zesquad/commit/d22e9bfd2560232aa91df9910ecf5c92a5a3e277))
+
 ## 2026.12.01.8
 
 ### Features
