@@ -2,6 +2,12 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.12.01.10
+
+### Fixes
+
+- **web**: Draw every character the same size on their card ([ffe72db](https://github.com/tinnet/zesquad/commit/ffe72db090694bf9ddb06d524abeefe444dca942))
+
 ## 2026.12.01.9
 
 ### Features
