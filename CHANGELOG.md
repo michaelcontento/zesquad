@@ -2,6 +2,16 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.12.02.1
+
+### Features
+
+- **web**: Open a character's page on what changed since the squad added them ([881a94b](https://github.com/tinnet/zesquad/commit/881a94b6bbadf3d5747b137ea8fc3a9bc7fa0715))
+
+### Fixes
+
+- **web**: List characters the Armory doesn't know yet last ([6527509](https://github.com/tinnet/zesquad/commit/6527509af279105877d86e598d09cc243b73d2af))
+
 ## 2026.12.02
 
 ### Features
