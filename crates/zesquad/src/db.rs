@@ -3619,6 +3619,7 @@ pub async fn items_by_id(db: &SqlitePool, ids: &[u32]) -> anyhow::Result<Vec<Fou
 /// # Errors
 ///
 /// On database errors.
+#[tracing::instrument(skip_all)]
 pub async fn buy_prices(db: &SqlitePool, ids: &[u32]) -> anyhow::Result<HashMap<u32, u64>> {
     let rows: Vec<(u32, i64)> = sqlx::query_as(
         "SELECT id, json_extract(json, '$.purchase_price')
