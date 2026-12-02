@@ -3233,8 +3233,26 @@ async fn item_hours_and_selling(
     let hours = time_of_day::profile(&points, &compared, zone, kept)
         .and_then(|p| hours_chart(&p, zone, now));
     let reach = db::item_reach(db, house.region, house.id, id, kept).await?;
-    let listed = db::last_listings(db, house.region, house.id).await?;
-    Ok((hours, selling(id, listed, &compared, reach, vendor, now)))
+    // The whole house's dump is decoded for one item's auctions: off the threads serving pages.
+    let listed = match db::last_listings(db, house.region, house.id).await? {
+        Some((taken, packed)) => {
+            let span = tracing::info_span!("decode listings", bytes = packed.len());
+            tokio::task::spawn_blocking(move || span.in_scope(|| item_listings(&packed, id)))
+                .await?
+                .map(|mine| (taken, mine))
+        }
+        None => None,
+    };
+    Ok((hours, selling(listed, &compared, reach, vendor, now)))
+}
+
+/// `item`'s auctions in a house's packed dump, as [`db::last_listings`] keeps it; `None` when
+/// it can't be read.
+fn item_listings(packed: &[u8], item: u32) -> Option<Vec<sales::Listing>> {
+    let bytes = zstd::stream::decode_all(packed).ok()?;
+    let mut listings = sales::decode(&bytes).ok()?;
+    listings.retain(|l| l.item == item);
+    Some(listings)
 }
 
 fn item_filters(
@@ -3446,27 +3464,19 @@ fn item_chart(candles: &[candles::Candle], res: candles::Resolution) -> Option<I
     })
 }
 
-/// The selling panel for `item`: its auctions in the house's latest dump (`listed`, as kept to
-/// estimate sales), how many it sold over the `compared` snapshots, how far buying reached
+/// The selling panel for an item: its auctions in the house's latest dump (`listed`, with when
+/// that was taken), how many it sold over the `compared` snapshots, how far buying reached
 /// (`reach`, per comparison) and what a vendor pays. Priced only for commodities.
 fn selling(
-    item: u32,
-    listed: Option<(i64, Vec<u8>)>,
+    listed: Option<(i64, Vec<sales::Listing>)>,
     compared: &[time_of_day::Compared],
     mut reach: Vec<u64>,
     vendor: Option<u64>,
     now: i64,
 ) -> Listed {
-    let Some((taken, packed)) = listed else {
+    let Some((taken, mine)) = listed else {
         return Listed::NotOnSale;
     };
-    let Some(listings) = zstd::stream::decode_all(packed.as_slice())
-        .ok()
-        .and_then(|bytes| sales::decode(&bytes).ok())
-    else {
-        return Listed::NotOnSale;
-    };
-    let mine: Vec<&sales::Listing> = listings.iter().filter(|l| l.item == item).collect();
     if mine.iter().any(|l| !l.commodity) {
         return Listed::Gear;
     }
