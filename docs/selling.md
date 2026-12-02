@@ -37,7 +37,8 @@ give the copper away.
   sold (`auction_sales.high`): for a commodity, how far up the ladder buying reached that hour.
   Steps above most hours' reach (the 90th percentile over two weeks) are someone's wishful
   listing, and a target only for nobody, so they're left out. Without it a slow day's patient
-  price would match a 9g listing of a 1s item.
+  price would match a 9g listing of a 1s item. When every listing is above it, nothing is
+  suggested: the ladder shows what's on sale, but no price there is one buyers pay.
 - **Without sales known**, only the fast price: matching the cheapest is the one thing that's
   sure to put a listing first in line.
 - Two paces landing on the same step show once.

@@ -4662,25 +4662,77 @@ async fn sales_are_estimated_from_auctions_gone_by_the_next_dump() {
     assert!(page.contains("Not on sale in this house now"));
 }
 
+/// Puts `item` (named `name`) on sale in EU house 110 as `listings`, with six hours compared in
+/// which buyers took two an hour, none dearer than `high`.
+async fn list_for_selling(
+    db: &sqlx::SqlitePool,
+    item: u32,
+    name: &str,
+    listings: &[zesquad_core::sales::Listing],
+    high: u64,
+) {
+    use zesquad::db;
+    sqlx::query(
+        "INSERT INTO items (id, fetched_at, source, name, quality, json)
+         VALUES (?, ?, 'forever', ?, 'COMMON', '{}')",
+    )
+    .bind(item)
+    .bind(db::now())
+    .bind(name)
+    .execute(db)
+    .await
+    .unwrap();
+    let packed =
+        zstd::stream::encode_all(zesquad_core::sales::encode(listings).as_slice(), 0).unwrap();
+    sqlx::query(
+        "INSERT OR REPLACE INTO auction_listings (region, house, taken, listings)
+         VALUES ('eu', 110, ?, ?)",
+    )
+    .bind(db::now())
+    .bind(packed)
+    .execute(db)
+    .await
+    .unwrap();
+    for hour in 1..=6 {
+        let at = db::now() - hour * 3_600;
+        sqlx::query(
+            "INSERT OR IGNORE INTO auction_snapshot_times (region, house, at, items, compared, sold)
+             VALUES ('eu', 110, ?, 1, 3600, 2)",
+        )
+        .bind(at)
+        .execute(db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO auction_sales (region, house, at, item, sold, value, high)
+             VALUES ('eu', 110, ?, ?, 2, ?, ?)",
+        )
+        .bind(at)
+        .bind(item)
+        .bind(i64::try_from(2 * high).unwrap())
+        .bind(i64::try_from(high).unwrap())
+        .execute(db)
+        .await
+        .unwrap();
+    }
+}
+
+/// The text of an item page's selling panel, its whitespace squashed.
+fn selling_panel(page: &str) -> String {
+    let panel = &page[page.find(r#"<section class="panel selling">"#).unwrap()..];
+    let panel = text_of(&panel[..panel.find("</section>").unwrap()]);
+    panel.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 #[tokio::test]
 async fn the_selling_ladder_skips_to_picks_far_up_it() {
-    use zesquad::db;
-    use zesquad_core::sales::{Listing, TimeLeft, encode};
+    use zesquad_core::sales::{Listing, TimeLeft};
     let app = app_with_auctions(true, None, true).await;
     app.wait_for("/auctions", "1 in neither, 5 with icons.")
         .await;
     let db = app.db().await;
     let item = 424_242;
-    sqlx::query(
-        "INSERT INTO items (id, fetched_at, source, name, quality, json)
-         VALUES (?, ?, 'forever', 'Made-up Ladder Item', 'COMMON', '{}')",
-    )
-    .bind(item)
-    .bind(db::now())
-    .execute(&db)
-    .await
-    .unwrap();
-    // One unit at each of 40 prices, 1s to 1s 39c.
+    // One unit at each of 40 prices, 1s to 1s 39c; two sold an hour, none dearer than 1s 35c.
     let listings: Vec<Listing> = (0..40)
         .map(|i| Listing {
             id: i + 1,
@@ -4691,37 +4743,7 @@ async fn the_selling_ladder_skips_to_picks_far_up_it() {
             commodity: true,
         })
         .collect();
-    let packed = zstd::stream::encode_all(encode(&listings).as_slice(), 0).unwrap();
-    sqlx::query(
-        "INSERT OR REPLACE INTO auction_listings (region, house, taken, listings)
-         VALUES ('eu', 110, ?, ?)",
-    )
-    .bind(db::now())
-    .bind(packed)
-    .execute(&db)
-    .await
-    .unwrap();
-    // Six hours compared, two sold an hour, none dearer than 1s 35c.
-    for hour in 1..=6 {
-        let at = db::now() - hour * 3_600;
-        sqlx::query(
-            "INSERT INTO auction_snapshot_times (region, house, at, items, compared, sold)
-             VALUES ('eu', 110, ?, 1, 3600, 2)",
-        )
-        .bind(at)
-        .execute(&db)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO auction_sales (region, house, at, item, sold, value, high)
-             VALUES ('eu', 110, ?, ?, 2, 270, 135)",
-        )
-        .bind(at)
-        .bind(item)
-        .execute(&db)
-        .await
-        .unwrap();
-    }
+    list_for_selling(&db, item, "Made-up Ladder Item", &listings, 135).await;
 
     // Fast waits behind up to 2 units, typical 16, patient 48 but no dearer than 1s 35c: the
     // first ten steps, then a gap to typical's, another to patient's, and the rest after.
@@ -4752,6 +4774,40 @@ async fn the_selling_ladder_skips_to_picks_far_up_it() {
     ]
     .map(at);
     assert!(order.is_sorted(), "{order:?}");
+}
+
+#[tokio::test]
+async fn nothing_is_suggested_when_everything_on_sale_is_dearer_than_buyers_pay() {
+    use zesquad_core::sales::{Listing, TimeLeft};
+    let app = app_with_auctions(true, None, true).await;
+    app.wait_for("/auctions", "1 in neither, 5 with icons.")
+        .await;
+    let db = app.db().await;
+    let item = 424_243;
+    // On sale from 3g; buyers went no dearer than 1g.
+    let listings: Vec<Listing> = (0..3)
+        .map(|i| Listing {
+            id: i + 1,
+            item,
+            quantity: 1,
+            unit_price: Some(30_000 + i),
+            time_left: TimeLeft::Long,
+            commodity: true,
+        })
+        .collect();
+    list_for_selling(&db, item, "Made-up Overpriced Item", &listings, 10_000).await;
+
+    let (_, page) = app
+        .get(&format!("/auctions/items/{item}?region=eu&house=110"))
+        .await;
+    let panel = selling_panel(&page);
+    assert!(
+        panel.contains("Everything on sale is dearer than buyers have paid in most hours, so there's no price to suggest."),
+        "{panel}"
+    );
+    assert!(!page.contains(r#"class="pick""#), "{page}");
+    // The ladder still shows what's on sale.
+    assert!(panel.contains("3 g 1 0 first in line"), "{panel}");
 }
 
 #[tokio::test]

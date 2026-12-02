@@ -99,21 +99,22 @@ pub struct Suggestion {
     pub vendor_better: bool,
 }
 
-/// The three prices, cheapest first; fewer when two would be the same, and none with nothing
-/// on sale. Each matches a listing's price, which puts it at the front of that price: the
-/// dearest that buyers would reach within [`Pace::hours`] of buying, never above
-/// [`Market::reach`]. Without sales known, only the fast one: matching the cheapest.
+/// The three prices, cheapest first; fewer when two would be the same. Each matches a
+/// listing's price, which puts it at the front of that price: the dearest that buyers would
+/// reach within [`Pace::hours`] of buying, never above [`Market::reach`]. Without sales known,
+/// only the fast one: matching the cheapest. None with nothing on sale, or with everything on
+/// sale dearer than the reach: no listing there is a price buyers pay.
 #[must_use]
 pub fn suggest(steps: &[Step], market: Market) -> Vec<Suggestion> {
-    let Some(first) = steps.first() else {
-        return Vec::new();
-    };
-    let rate = market.per_hour.filter(|r| *r > 0.0);
     // Listings dearer than buyers ever reach are someone's wishful thinking: not a target.
     let reachable: Vec<&Step> = steps
         .iter()
-        .filter(|s| market.reach.is_none_or(|r| s.price <= r))
+        .take_while(|s| market.reach.is_none_or(|r| s.price <= r))
         .collect();
+    let Some(&first) = reachable.first() else {
+        return Vec::new();
+    };
+    let rate = market.per_hour.filter(|r| *r > 0.0);
     let mut out: Vec<Suggestion> = Vec::new();
     for pace in Pace::ALL {
         let Some(rate) = rate else {
@@ -370,6 +371,19 @@ mod tests {
         assert_eq!(s.len(), 1);
         assert_eq!(s[0].hours, None);
         assert_eq!(suggest(&[], slow), []);
+    }
+
+    #[test]
+    fn nothing_is_suggested_when_every_listing_is_dearer_than_buyers_pay() {
+        // The cheapest is 1s; buyers went no dearer than 99c, with or without a rate known.
+        for per_hour in [Some(12.0), None] {
+            let market = Market {
+                per_hour,
+                reach: Some(99),
+                vendor: None,
+            };
+            assert_eq!(suggest(&steps(), market), []);
+        }
     }
 
     #[test]

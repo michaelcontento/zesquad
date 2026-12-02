@@ -170,6 +170,9 @@
 <section class="panel selling">
   <h2>Listing it</h2>
   {%- if let Some(sl) = selling %}
+  {%- if sl.picks.is_empty() %}
+  <p class="empty">Everything on sale is dearer than buyers have paid in most hours, so there's no price to suggest.</p>
+  {%- else %}
   <div class="picks">
     {%- for p in sl.picks %}
     <div class="pick">
@@ -179,6 +182,7 @@
     </div>
     {%- endfor %}
   </div>
+  {%- endif %}
   <p class="hint">Buyers take the cheapest first and, at one price, the newest first: matching a price puts you at its front, so there's no need to undercut by a copper. A listing sells once the units under it are bought{% if let Some(d) = sl.per_day %}: about {{ d }} a day here over the last two weeks{% endif %}. That's the best case: others list under or alongside you meanwhile, and go ahead. Fast waits behind up to an hour of buying, typical up to eight hours, patient up to a day, never dearer than buyers have paid in most hours.</p>
   <div class="table-wrap">
   <table class="data ladder">
