@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Guidance for coding agents (and humans) working in this repository. The [README](README.md) is
-for users. [`docs/design.md`](docs/design.md) explains the internals,
+for users. [`docs/architecture.md`](docs/architecture.md) explains the internals,
 [`docs/development.md`](docs/development.md) the build, tests and releases, and
 [`docs/battlenet-api.md`](docs/battlenet-api.md) what the Battle.net API offers for WoW: Forever
 and how we know.

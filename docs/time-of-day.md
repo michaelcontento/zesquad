@@ -78,7 +78,7 @@ usually the lowest listing moving and the rest of what's on sale staying put.
 ## Sales by hour
 
 Battle.net doesn't say what sold. `zesquad_core::sales` estimates it by comparing each dump with
-the one before (see *Sales* in `design.md`). Each compared snapshot covers
+the one before (see *Sales* in `architecture.md`). Each compared snapshot covers
 `auction_snapshot_times.compared` seconds before it, normally about an hour. Dumps arrive at no
 fixed minute (between about :20 and :35 past), so a stretch usually spans two clock hours. Its
 sales are **shared among the hours it covers**, by how much of the stretch falls in each:

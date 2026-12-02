@@ -13,7 +13,7 @@ first out: Forever's answer to undercutting by a copper; see Auction houses in
 once every unit under it is bought. So two things decide how long a listing waits:
 
 - **What's ahead of it**: the units on sale under its price now. The house's latest dump has
-  every auction (kept packed to estimate sales, see *Sales* in `design.md`), so the page reads
+  every auction (kept packed to estimate sales, see *Sales* in `architecture.md`), so the page reads
   the item's auctions from it and stacks them into a **ladder**: each price, its units, and how
   many are cheaper.
 - **How fast buyers get through them**: the item's units bought an hour, from the sales
