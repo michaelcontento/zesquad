@@ -148,6 +148,7 @@ button.danger:hover { color: var(--danger); border-color: var(--danger); }
 .settings-link { font-size: .9rem; }
 
 .share { margin-top: .25rem; }
+.squad-head .copy-link { padding: .25rem .7rem; font-size: .85rem; }
 fieldset.plain { border: 0; margin: 0; padding: 0; }
 .choice { display: flex; gap: .5rem; align-items: baseline; margin: .35rem 0; }
 .choice input { width: auto; }
@@ -646,6 +647,12 @@ img.icon { display: block; object-fit: cover; }
 
 /* Narrow: tags and when they last played go under the name. */
 @media (max-width: 40rem) {
+  /* The characters first; adding one below them, once there are some. */
+  #roster.has-members { display: flex; flex-direction: column; }
+  #roster.has-members > .adding { order: 1; margin-top: 1rem; }
+  /* The squad's own tags in one row that scrolls sideways. */
+  .filter-tags { flex-wrap: nowrap; overflow-x: auto; padding-bottom: .2rem; scrollbar-width: thin; }
+  .filter-tags .chip { flex: none; }
   .member { grid-template-columns: 2.5rem minmax(0, 1fr); row-gap: .3rem; padding-right: 5.5rem; }
   .member .tags, .member .seen { grid-column: 2; justify-content: flex-start; text-align: left; }
   .seen span { display: inline; }

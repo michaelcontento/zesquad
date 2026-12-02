@@ -408,8 +408,9 @@ until then a slot is an empty frame in the item's quality. A squad row's Details
 instead of repeating gear and professions; the front page's example, which has no pages,
 keeps them.
 
-A squad page shows its full link in a field with a **Copy link** button (`static/share.js`; the
-button stays hidden without script). The link is built from the request's `X-Forwarded-Host`
+A squad page has a **Copy link** button by its name for its full link (`static/share.js`; the
+button stays hidden without script, when the address bar has the same link). On a phone the
+roster comes before the form to add a character, once the squad has any. The link is built from the request's `X-Forwarded-Host`
 or `Host` and `X-Forwarded-Proto`, only if the host looks like one (`link.rs` in core); else
 it's just the path.
 

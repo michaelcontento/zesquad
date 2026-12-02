@@ -24,19 +24,14 @@
 <section class="squad-head">
   <div class="title row">
     <h1 class="squad-name grow">{{ squad.name }}</h1>
+    {%- if shows_view_link() %}
+    {#- The page's own address is the link; without script, the address bar has it. #}
+    <button type="button" class="quiet copy-link" data-copy-text="{{ link }}" hidden>Copy link</button>
+    {%- endif %}
     {%- if shows_settings() %}
     <a href="{{ roster.base() }}/settings" class="settings-link">Settings</a>
     {%- endif %}
   </div>
-  {%- if shows_view_link() %}
-  <div class="share row">
-    <label class="grow">
-      <span class="visually-hidden">Squad link</span>
-      <input id="squad-link" value="{{ link }}" readonly>
-    </label>
-    <button type="button" class="quiet" data-copy="squad-link" hidden>Copy link</button>
-  </div>
-  {%- endif %}
   <p class="hint">Characters from {{ squad.region.name() }}.
     {%- if access.allows(Action::SeeMembers) %}
     {%- if shows_view_link() %} Anyone with this link can look.{% endif %} To let friends edit, send them the invite link from <a href="{{ roster.base() }}/settings">Settings</a>.

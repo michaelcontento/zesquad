@@ -1202,15 +1202,27 @@ async fn a_squad_page_shows_its_full_link_to_copy() {
     let (_, page) = app.get(&squad).await;
     let link = format!("{}{squad}", app.base);
     assert!(
-        page.contains(&format!("value=\"{link}\" readonly")),
+        page.contains(&format!("data-copy-text=\"{link}\" hidden>Copy link<")),
         "{page}"
     );
-    assert!(page.contains("data-copy=\"squad-link\""), "{page}");
     let script = page
         .split("src=\"")
         .find_map(|s| s.split('"').next().filter(|h| h.ends_with("share.js")))
         .unwrap();
     assert_eq!(app.get(script).await.0, StatusCode::OK);
+    // Empty, the form stays above, where the empty roster says it is; with characters, a
+    // phone shows them first.
+    assert!(
+        !page.contains("has-members") && page.contains("Add the first one above"),
+        "{page}"
+    );
+    app.add(&squad, "Aldric-Thornwood", "").await;
+    assert!(
+        app.get(&squad)
+            .await
+            .1
+            .contains("<section id=\"roster\" class=\"has-members\"")
+    );
 
     // Behind a proxy, the link is the one the browser used.
     let page = app
@@ -1225,7 +1237,7 @@ async fn a_squad_page_shows_its_full_link_to_copy() {
         .await
         .unwrap();
     assert!(
-        page.contains(&format!("value=\"https://squads.example{squad}\"")),
+        page.contains(&format!("data-copy-text=\"https://squads.example{squad}\"")),
         "{page}"
     );
 
@@ -1240,7 +1252,10 @@ async fn a_squad_page_shows_its_full_link_to_copy() {
         .text()
         .await
         .unwrap();
-    assert!(page.contains(&format!("value=\"{squad}\"")), "{page}");
+    assert!(
+        page.contains(&format!("data-copy-text=\"{squad}\"")),
+        "{page}"
+    );
 }
 
 #[tokio::test]
@@ -6026,7 +6041,7 @@ async fn the_owner_chooses_who_can_see_a_squad() {
         "{page}"
     );
     assert!(page.contains("<title>zesquad</title>"), "{page}");
-    assert!(!page.contains("id=\"squad-link\""), "{page}");
+    assert!(!page.contains("data-copy-text"), "{page}");
     let (_, page) = app.page_as(&friend, &settings).await;
     assert!(page.contains("<title>zesquad</title>"), "{page}");
     assert!(page.contains("id=\"invite-link\""), "{page}");
