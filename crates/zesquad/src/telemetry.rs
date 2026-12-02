@@ -20,10 +20,23 @@ use opentelemetry_sdk::trace::SdkTracerProvider;
 use tracing::Subscriber;
 use tracing_subscriber::Layer;
 use tracing_subscriber::filter::DynFilterFn;
+use tracing_subscriber::layer::Filter;
 use tracing_subscriber::registry::LookupSpan;
 
 /// Where the database calls' spans come from.
 const DB_TARGET: &str = "zesquad::db";
+
+/// What's exported: everything but database calls' spans made outside any other exported span.
+/// A database span whose parent was left out is left out too.
+#[must_use]
+pub fn part_of_something<S>() -> impl Filter<S>
+where
+    S: Subscriber + for<'span> LookupSpan<'span>,
+{
+    DynFilterFn::new(|meta, cx| {
+        !(meta.is_span() && meta.target() == DB_TARGET && cx.lookup_current().is_none())
+    })
+}
 
 /// Exports spans while it lives; [`Exporter::shutdown`] sends what's still queued.
 pub struct Exporter {
@@ -67,12 +80,9 @@ impl Exporter {
     where
         S: Subscriber + for<'span> LookupSpan<'span>,
     {
-        let part_of_something = DynFilterFn::new(|meta, cx| {
-            !(meta.is_span() && meta.target() == DB_TARGET && cx.lookup_current().is_none())
-        });
         tracing_opentelemetry::layer()
             .with_tracer(self.provider.tracer("zesquad"))
-            .with_filter(part_of_something)
+            .with_filter(part_of_something())
     }
 
     /// Sends the spans still queued and stops.

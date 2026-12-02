@@ -2382,7 +2382,6 @@ pub async fn daily_auctions(
 /// # Errors
 ///
 /// On database errors.
-#[tracing::instrument(skip_all, fields(%region, house))]
 pub async fn condense_auctions(
     db: &SqlitePool,
     region: Region,
@@ -2401,27 +2400,38 @@ pub async fn condense_auctions(
     .bind(from)
     .fetch_one(db)
     .await?;
-    let mut condensed = false;
-    if let Some(first) = first.0 {
-        for day in auctions::day(first)..today {
+    let days = first
+        .0
+        .map_or(today..today, |first| auctions::day(first)..today);
+    // Traced only when a day is finished, not every minute. The span's target is outside this
+    // module so the export filter keeps it (see `telemetry`), and with it the database spans
+    // inside: condensing each day and pruning.
+    let span = if days.is_empty() {
+        tracing::Span::none()
+    } else {
+        tracing::info_span!(
+            target: "zesquad::auctions",
+            "condense auctions",
+            %region,
+            house,
+            days = days.end - days.start,
+        )
+    };
+    async {
+        for day in days {
             condense_day(db, region, house, day).await?;
             through = Some(day);
-            condensed = true;
         }
+        if let Some(through) = through {
+            let keep_from = (today - keep_days).min(through + 1) * auctions::DAY;
+            prune_auctions(db, region, house, keep_from)
+                .instrument(tracing::info_span!("prune auctions", %region, house))
+                .await?;
+        }
+        Ok(())
     }
-    if let Some(through) = through {
-        let keep_from = (today - keep_days).min(through + 1) * auctions::DAY;
-        // Traced only after condensing, when there's something to delete: not every minute.
-        let span = if condensed {
-            tracing::info_span!("prune auctions", %region, house)
-        } else {
-            tracing::Span::none()
-        };
-        prune_auctions(db, region, house, keep_from)
-            .instrument(span)
-            .await?;
-    }
-    Ok(())
+    .instrument(span)
+    .await
 }
 
 /// Condenses a house's `day` into daily prices and sales, in one transaction.
