@@ -2,6 +2,21 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.12.02
+
+### Features
+
+- **web**: Show a squad as one compact row per character ([41342ee](https://github.com/tinnet/zesquad/commit/41342ee5ebf31616cb0fa80dca11a642bffe6339))
+
+### Fixes
+
+- **web**: Keep a tag's first spelling across the squad ([1e02822](https://github.com/tinnet/zesquad/commit/1e02822f2b03e166593deffcf713037a2d802e9c))
+
+### Documentation
+
+- Rename design.md to architecture.md ([291c051](https://github.com/tinnet/zesquad/commit/291c05129dea6abe9e125f3791971efc3c7e9f7b))
+- Add a product brief for design work ([01fa696](https://github.com/tinnet/zesquad/commit/01fa696faaf1f1d0fa6992d7ced332da34f72d6f))
+
 ## 2026.12.01.10
 
 ### Fixes
