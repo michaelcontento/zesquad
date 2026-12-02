@@ -83,10 +83,11 @@ pub fn recipe_for(product: u32) -> Option<&'static Recipe> {
 /// verified on Forever.
 pub const CUT_PERCENT: u64 = 5;
 
-/// What a sale at `price` leaves after the house's cut.
+/// What a sale at `price` leaves after the house's cut, rounded up as the cut is rounded down.
+/// Exact for any price: hundreds and the rest are cut apart, so nothing overflows.
 #[must_use]
 pub fn after_cut(price: u64) -> u64 {
-    price - price * CUT_PERCENT / 100
+    price - (price / 100 * CUT_PERCENT + price % 100 * CUT_PERCENT / 100)
 }
 
 /// One craft, priced.
@@ -119,7 +120,7 @@ pub fn cost(
         reagents
             .iter()
             .map(|(r, p)| p.map(|p| given(r, p).saturating_mul(r.count)))
-            .sum()
+            .try_fold(0u64, |sum, p| p.map(|p| sum.saturating_add(p)))
     };
     let cost = each(|_, p| p);
     // Your own reagents would have fetched their price after the cut; the vendor's cost the same.
@@ -146,6 +147,7 @@ pub fn cost(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     #[test]
     fn every_recipe_is_found_by_its_product_once() {
@@ -189,5 +191,24 @@ mod tests {
         let arcanite = recipe_for(12360).unwrap();
         let c = cost(arcanite, |_| Some(10_000), Some(10_000));
         assert_eq!(c.buying, Some(9_500 - 20_000));
+    }
+
+    proptest! {
+        #[test]
+        fn the_cut_is_five_percent_rounded_down_at_any_price(price in any::<u64>()) {
+            let cut = u128::from(price) * u128::from(CUT_PERCENT) / 100;
+            prop_assert_eq!(u128::from(after_cut(price)), u128::from(price) - cut);
+        }
+
+        #[test]
+        fn absurd_prices_saturate_instead_of_overflowing(
+            reagent in any::<u64>(),
+            product in any::<u64>(),
+        ) {
+            for recipe in RECIPES {
+                let c = cost(recipe, |_| Some(reagent), Some(product));
+                prop_assert!(c.cost.is_some() && c.sells_for.is_some());
+            }
+        }
     }
 }
