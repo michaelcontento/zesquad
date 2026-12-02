@@ -60,5 +60,7 @@ shows. Each step says how long buyers take to reach it and which pick joins it.
 - **Gear isn't bought cheapest first.** Buyers pick a piece, its stats and level, and its
   estimated sales count every cancel, so none of this holds for it: an item on sale from the
   items dump gets no panel.
-- **Deposits and the house's cut aren't counted.** Their rules on Forever aren't verified.
+- **Deposits aren't counted, and the cut only against a vendor.** The prices are what buyers
+  pay; the house's 5% cut (Classic's) is only taken off to compare a sale with what a vendor
+  pays. Neither rule is verified on Forever.
 - **The house's dump is up to an hour old**, and the page says when it was made.
