@@ -175,7 +175,7 @@
     <div class="pick">
       <p class="pace">{{ p.label }}</p>
       <p class="price">{% call coins(p.money) %}{% endcall %}</p>
-      <p class="why">{{ p.why }}{% if p.vendor_better %} <strong>A vendor pays as much: sell it there.</strong>{% endif %}</p>
+      <p class="why">{{ p.why }}{% if p.vendor_better %} <strong>A vendor pays as much as a sale leaves after the cut: sell it there.</strong>{% endif %}</p>
     </div>
     {%- endfor %}
   </div>

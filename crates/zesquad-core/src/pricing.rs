@@ -95,7 +95,7 @@ pub struct Suggestion {
     pub hours: Option<f64>,
     /// Why, in words.
     pub why: String,
-    /// A vendor pays as much or more: sell it there.
+    /// A vendor pays as much or more than a sale leaves after the house's cut: sell it there.
     pub vendor_better: bool,
 }
 
@@ -164,7 +164,7 @@ fn suggestion(pace: Pace, step: &Step, rate: Option<f64>, vendor: Option<u64>) -
         ahead: step.below,
         hours,
         why,
-        vendor_better: vendor.is_some_and(|v| v >= step.price),
+        vendor_better: vendor.is_some_and(|v| v >= crate::crafting::after_cut(step.price)),
     }
 }
 
@@ -370,6 +370,19 @@ mod tests {
         assert_eq!(s.len(), 1);
         assert_eq!(s[0].hours, None);
         assert_eq!(suggest(&[], slow), []);
+    }
+
+    #[test]
+    fn the_vendor_is_compared_with_what_a_sale_leaves_after_the_cut() {
+        // Listed at 1s, a sale leaves 95c: a vendor's 97c is better, its 94c isn't.
+        let market = |vendor| Market {
+            per_hour: Some(0.1),
+            reach: Some(200),
+            vendor: Some(vendor),
+        };
+        assert!(suggest(&steps(), market(97))[0].vendor_better);
+        assert!(suggest(&steps(), market(95))[0].vendor_better);
+        assert!(!suggest(&steps(), market(94))[0].vendor_better);
     }
 
     #[test]

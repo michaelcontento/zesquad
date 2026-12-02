@@ -41,7 +41,8 @@ give the copper away.
 - **Without sales known**, only the fast price: matching the cheapest is the one thing that's
   sure to put a listing first in line.
 - Two paces landing on the same step show once.
-- **A vendor paying as much** is said: listing below what a vendor pays only costs the deposit.
+- **A vendor paying as much** as a sale leaves after the house's 5% cut is said: listing for
+  less only costs the deposit.
 
 Under the prices, the ladder: its ten cheapest steps, then only the picks' steps, with a line
 for each run left out between them (its units and prices), so a pick far up the ladder still
