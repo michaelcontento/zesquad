@@ -1332,7 +1332,6 @@ async fn added_characters_get_their_armory_details() {
         "Aldric <span class=\"surname\">Thornwood</span>",
         "Level 26",
         "Rogue",
-        "<span class=\"ruleset\" title=\"Ruleset\">Normal</span>",
         "&lt;Order of the Lantern&gt;</a>",
         "Talents Combat 17 / Assassination 5",
         ">Gear, professions and history<span aria-hidden=\"true\"> →</span></a>",
@@ -1347,6 +1346,10 @@ async fn added_characters_get_their_armory_details() {
         assert!(page.contains(shown), "missing {shown:?} in {page}");
     }
     assert!(!page.contains("Pets"), "a rogue has no pets section");
+    assert!(
+        !page.contains("class=\"ruleset\""),
+        "the usual ruleset goes without saying: {page}"
+    );
     // The Armory gives item levels only for profiles from before 2026-11-25, so none show.
     assert!(!page.contains("item level"), "{page}");
     // Gear and professions are on the character's page, not repeated on the squad's.
@@ -1793,6 +1796,9 @@ async fn a_characters_page_opens_on_what_changed() {
         ">Gloves of the Quiet Lantern</a> <span class=\"new-mark\"",
         // Talents out of a whole tree, not the biggest one.
         "<p class=\"hint\">Out of 51 points a tree.</p>",
+        // The empty slots, for phones, and the page's link to copy.
+        "<p class=\"empty-slots\">Empty: Neck, Shoulders,",
+        "class=\"quiet copy-link\" data-copy-text=\"http://",
         "Combat <span>17</span></div><div class=\"track\"><i class=\"fill\" style=\"width: 33%\">",
     ] {
         assert!(

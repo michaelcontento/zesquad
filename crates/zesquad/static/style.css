@@ -176,8 +176,9 @@ fieldset.plain { border: 0; margin: 0; padding: 0; }
 .filters { display: flex; flex-wrap: wrap; gap: .4rem; margin: 1rem 0; }
 /* The squad's filter: its own tags in a row, the Armory's grouped and folded away below. */
 #roster .filters { display: grid; gap: .5rem; }
+#roster .filters > * { min-width: 0; }
 .filter-row { display: flex; gap: .4rem 1rem; align-items: baseline; justify-content: space-between; }
-.filter-tags { display: flex; flex-wrap: wrap; gap: .4rem; }
+.filter-tags { display: flex; flex-wrap: wrap; gap: .4rem; min-width: 0; }
 .colours-link { flex: none; font-size: .85rem; color: var(--muted); }
 .colours-link:hover { color: var(--text); }
 .more-filters > summary { font-size: .85rem; }
@@ -563,6 +564,9 @@ img.icon { display: block; object-fit: cover; }
   .story .looks .look img { height: 5.5rem; }
 }
 .history-note { margin: -.35rem 0 .6rem !important; }
+.char-head .copy-link { margin-left: .5rem; padding: .05rem .55rem; font-size: .8rem; vertical-align: .05em; }
+/* The empty slots, listed on narrow screens, where the sheet leaves them out. */
+.empty-slots { display: none; grid-column: 1 / -1; margin: .25rem 0 0; color: var(--muted); font-size: .8rem; }
 .panel .timeline + h2 { margin-top: 1.25rem; }
 .panel .hint { margin: .5rem 0 0; font-size: .8rem; }
 .bar { margin: .55rem 0; }
@@ -571,8 +575,9 @@ img.icon { display: block; object-fit: cover; }
 .rank { font-size: .7rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--accent); }
 .track { position: relative; height: .5rem; border-radius: .25rem; background: var(--line); margin-top: .25rem; overflow: hidden; }
 .track i { position: absolute; top: 0; bottom: 0; left: 0; }
-.track .cap { background: color-mix(in srgb, var(--accent) 25%, transparent); }
-.track .fill { background: var(--accent); border-radius: .25rem; }
+/* Professions in ink, so the class colour (talents) stays the only colour of the character. */
+.track .cap { background: color-mix(in srgb, var(--text) 16%, transparent); }
+.track .fill { background: color-mix(in srgb, var(--text) 62%, var(--card)); border-radius: .25rem; }
 .track .tick { left: auto; width: 2px; background: var(--card); }
 .talents .track .fill { background: var(--class, var(--accent)); }
 .timeline { list-style: none; margin: 0; padding: 0; }
@@ -639,6 +644,7 @@ img.icon { display: block; object-fit: cover; }
   .figure { order: -1; }
   .slots-2 .slot { flex-direction: row; text-align: left; }
   .slot.empty { display: none; }
+  .empty-slots { display: block; }
   .slots-3 { justify-content: flex-start; }
   .figure img { max-height: 18rem; }
   .char-head { flex-wrap: wrap; }
@@ -648,6 +654,7 @@ img.icon { display: block; object-fit: cover; }
 @media (max-width: 40rem) {
   /* The characters first; adding one below them, once there are some. */
   #roster.has-members { display: flex; flex-direction: column; }
+  #roster.has-members > * { min-width: 0; }
   #roster.has-members > .adding { order: 1; margin-top: 1rem; }
   /* The squad's own tags in one row that scrolls sideways. */
   .filter-tags { flex-wrap: nowrap; overflow-x: auto; padding-bottom: .2rem; scrollbar-width: thin; }

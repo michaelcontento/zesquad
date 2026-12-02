@@ -389,7 +389,8 @@ gear out like the in-game character sheet around the newest kept render (the ava
 there is one; `armory::doll`), shows professions as bars to 300 with the rank's cap shaded,
 and talents per tree. Its history (`zesquad_core::history`) is told from the snapshots: each
 level reached, uncommon or better gear never worn before, and profession ranks, after the
-squad adding the character at its level then; the newest 60 are shown. Below it, the renders
+squad adding the character at its level then; the newest 60 are shown, the adding always among
+them, with a line for how many earlier ones are left out, and each day said once. Below it, the renders
 kept since, newest first like the history ("Looks"), served from `armory_renders` at
 `/s/{squad}/c/{id}/looks/{render}.png` with a year's private cache, since a kept render never
 changes; each links to itself at full size, and `static/lightbox.js` opens it in a `<dialog>`

@@ -34,7 +34,7 @@
       {%- if let Some(race) = p.race %} {{ race }}{% endif %}
       {%- if let Some(class) = p.class %} <span class="class">{{ class }}</span>{% endif %}
       {%- if let Some(faction) = p.faction %} <span class="faction {{ faction|lower }}">{{ faction|lower }}</span>{% endif %}
-      {%- if let Some(ruleset) = p.ruleset %} <span class="ruleset" title="Ruleset">{{ ruleset }}</span>{% endif %}
+      {%- if let Some(ruleset) = m.special_ruleset() %} <span class="ruleset" title="Ruleset">{{ ruleset }}</span>{% endif %}
       {%- if let Some(gain) = m.level_gain %} <span class="gain" title="Levels gained in the last {{ CHANGES_DAYS }} days">+{{ gain }} level{% if *gain != 1 %}s{% endif %} this week</span>{% endif %}
     </p>
     {% endif %}
@@ -48,10 +48,12 @@
     {% when Status::Found %}
     {% endmatch %}
     {%- let freshness = freshness() %}
-    {% if !freshness.is_empty() || m.armory_link.is_some() %}<p class="line sub">
+    <p class="line sub">
       {{- freshness }}{% if !freshness.is_empty() && m.armory_link.is_some() %} · {% endif %}
-      {%- if let Some(link) = m.armory_link %}<a href="{{ link }}" class="armory" target="_blank" rel="external noopener" title="This character on Blizzard's Armory">Armory<span aria-hidden="true"> ↗</span></a>{% endif -%}
-    </p>{% endif %}
+      {%- if let Some(link) = m.armory_link %}<a href="{{ link }}" class="armory" target="_blank" rel="external noopener" title="This character on Blizzard's Armory">Armory<span aria-hidden="true"> ↗</span></a>{% endif %}
+      {%- if !private %}<button type="button" class="quiet copy-link" data-copy-text="{{ link }}" hidden>Copy link</button>{% endif -%}
+    </p>
+    {%- if !private %}<script src="{{ crate::assets::base() }}/share.js" defer></script>{% endif %}
     {%- let typed = m.typed_tags() %}
     {%- if !typed.is_empty() %}
     <div class="tags head-tags">
@@ -89,6 +91,12 @@
     {%- endif %}
     {%- endfor %}
   </ul>
+  {%- if loop.last %}
+  {%- let empty = empty_slots() %}
+  {%- if !empty.is_empty() %}
+  <p class="empty-slots">Empty: {{ empty }}</p>
+  {%- endif %}
+  {%- endif %}
   {%- if loop.first %}
   <div class="figure{% if has_render() %} render{% endif %}">{% if let Some(src) = picture() %}<img src="{{ src }}" alt="{{ m.name }} {{ m.surname }}">{% endif %}</div>
   {%- endif %}
@@ -105,6 +113,9 @@
       {%- for i in e.gear %}{% if !loop.first %},{% endif %} <span class="q-{{ i.quality }}">{% if let Some(url) = i.wowhead_url() %}<a href="{{ url }}" target="_blank" rel="external noopener">{{ i.name }}</a>{% else %}{{ i.name }}{% endif %}</span>{% endfor %}</span></li>
     {% endfor %}
   </ol>
+  {%- if history_earlier > 0 %}
+  <p class="hint">And {{ history_earlier }} earlier, not shown.</p>
+  {%- endif %}
   {% if looks.len() > 1 %}
   <h2>Looks</h2>
   <div class="looks">

@@ -534,6 +534,15 @@ impl MemberView {
         }
     }
 
+    /// The ruleset when it's worth saying: not for the usual one.
+    #[must_use]
+    pub fn special_ruleset(&self) -> Option<&str> {
+        self.profile
+            .ruleset
+            .as_deref()
+            .filter(|r| !r.eq_ignore_ascii_case("normal"))
+    }
+
     /// The tags people typed; the automatic ones are the line above them.
     #[must_use]
     pub fn typed_tags(&self) -> Vec<&Chip> {
@@ -2316,6 +2325,10 @@ struct CharacterPage {
     professions: Vec<ProfessionView>,
     talents: Vec<TalentView>,
     history: Vec<EntryView>,
+    /// How many older events the history leaves out.
+    history_earlier: usize,
+    /// The page's full link, to copy.
+    link: String,
     /// What the history adds up to, for the header.
     since: SinceView,
     /// Every kept render, newest first; the newest is the big picture.
@@ -2354,6 +2367,17 @@ impl CharacterPage {
             .chain(updated)
             .collect::<Vec<_>>()
             .join(" · ")
+    }
+
+    /// The slots with nothing in them, for the line that lists them on narrow screens.
+    fn empty_slots(&self) -> String {
+        self.doll
+            .iter()
+            .flatten()
+            .filter(|s| s.item.is_none())
+            .map(|s| s.slot)
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 
     /// The squad's page filtered by a tag.
@@ -2498,7 +2522,7 @@ async fn character_page(
         .filter(|gain| *gain > 0);
     let (mut doll, professions, talents) = sheet(&m.profile);
     let kept = db::character_snapshots(&state.db, character.region, &character.key).await?;
-    let history = history_view(&kept, (character.added_at, &squad.name), now);
+    let (history, history_earlier) = history_view(&kept, (character.added_at, &squad.name), now);
     let entries = zesquad_core::history::history(
         &kept.levels,
         &kept.equipment,
@@ -2550,6 +2574,7 @@ async fn character_page(
             .join(" · "),
         })
         .collect();
+    let link = nav.link(&base);
     let card = (squad.visibility != Visibility::Private)
         .then(|| {
             let shown = character_card_of(&m, &squad.name, None);
@@ -2571,6 +2596,8 @@ async fn character_page(
         professions,
         talents,
         history,
+        history_earlier,
+        link,
         since,
         looks,
         card,
@@ -2657,7 +2684,13 @@ fn sheet(profile: &Profile) -> ([Vec<SlotView>; 3], Vec<ProfessionView>, Vec<Tal
 
 /// The newest [`HISTORY_SHOWN`] events of the snapshots since the squad added the character
 /// (`added`: when, and the squad's name), ending with its adding.
-fn history_view(kept: &db::CharacterSnapshots, added: (i64, &str), now: i64) -> Vec<EntryView> {
+/// Also how many older events were left out; the adding is always shown, last. A day's
+/// entries say the day once.
+fn history_view(
+    kept: &db::CharacterSnapshots,
+    added: (i64, &str),
+    now: i64,
+) -> (Vec<EntryView>, usize) {
     use zesquad_core::armory::CraftStep;
     use zesquad_core::history::{Event, history};
 
@@ -2705,11 +2738,23 @@ fn history_view(kept: &db::CharacterSnapshots, added: (i64, &str), now: i64) -> 
     ));
     // Stable, so at the same time the order `history` gave stays.
     entries.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-    entries
-        .into_iter()
-        .take(HISTORY_SHOWN)
-        .map(|(_, e)| e)
-        .collect()
+    let earlier = entries.len().saturating_sub(HISTORY_SHOWN);
+    if earlier > 0 {
+        // The adding is the oldest; keep it, as where the story starts.
+        let join = entries.pop();
+        entries.truncate(HISTORY_SHOWN - 1);
+        entries.extend(join);
+    }
+    let mut shown: Vec<EntryView> = entries.into_iter().map(|(_, e)| e).collect();
+    let mut day_before = String::new();
+    for e in &mut shown {
+        if e.when == day_before {
+            e.when.clear();
+        } else {
+            day_before.clone_from(&e.when);
+        }
+    }
+    (shown, earlier)
 }
 
 #[derive(Deserialize)]
@@ -5142,6 +5187,35 @@ async fn healthz(State(state): State<AppState>) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_history_is_cut_but_keeps_its_start_and_says_so() {
+        // A level every 12 hours from level 1: two a day, 69 level-ups.
+        let levels: Vec<(i64, u64)> = (0..70u64)
+            .map(|i| (i64::try_from(i).unwrap() * 43_200 + 100, i + 1))
+            .collect();
+        let kept = db::CharacterSnapshots {
+            levels,
+            equipment: Vec::new(),
+            professions: Vec::new(),
+        };
+        let now = 69 * 43_200 + 200;
+        let (shown, earlier) = history_view(&kept, (0, "Raiders"), now);
+        assert_eq!(shown.len(), HISTORY_SHOWN);
+        assert_eq!(earlier, 70 - HISTORY_SHOWN);
+        assert_eq!(shown[0].text, "Reached level 70");
+        assert_eq!(shown.last().unwrap().text, "Added to Raiders at level 1");
+        // Each day is said once, on its first entry: two a day, so about half are blank.
+        assert_eq!(shown[0].when, "today");
+        let said: Vec<&str> = shown
+            .iter()
+            .map(|e| e.when.as_str())
+            .filter(|w| !w.is_empty())
+            .collect();
+        let unique: std::collections::HashSet<&&str> = said.iter().collect();
+        assert_eq!(said.len(), unique.len(), "no day twice: {said:?}");
+        assert!(said.len() < shown.len() / 2 + 2, "{said:?}");
+    }
 
     #[test]
     fn ago_reads_naturally() {
