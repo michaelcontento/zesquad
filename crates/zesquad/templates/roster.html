@@ -1,8 +1,9 @@
 {%- let base = roster.base() -%}
 <section id="roster"
-  {#- The poll swaps the whole section, so it waits while someone is typing into it. #}
+  {#- The poll swaps the whole section, so it waits while someone is typing into it or has a
+      character's Details open, which the swap would close. #}
   {%- if roster.polling() %} hx-get="{{ base }}/roster{{ roster.query() }}" hx-swap="outerHTML"
-    hx-trigger="every 3s [!this.querySelector('input:not([type=hidden]):focus, input:not([type=hidden]):not(:placeholder-shown)')]"{% endif %}>
+    hx-trigger="every 3s [!this.querySelector('input:not([type=hidden]):focus, input:not([type=hidden]):not(:placeholder-shown), details.more[open]')]"{% endif %}>
   {%- if roster.editable %}
   <form method="post" action="{{ base }}/characters" class="add row"
     hx-post="{{ base }}/characters" hx-target="#roster" hx-swap="outerHTML">

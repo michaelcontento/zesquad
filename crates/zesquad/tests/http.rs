@@ -2274,12 +2274,13 @@ async fn polling_waits_while_someone_is_typing() {
         )
         .await;
     assert!(roster.contains("Looking up on the Armory"), "{roster}");
-    // The poll's filter skips a tick while an input is focused or a text input is not empty.
-    // Every text input needs a placeholder for `:placeholder-shown` to tell.
+    // The poll's filter skips a tick while an input is focused, a text input is not empty, or
+    // a character's Details is open (the swap would close it). Every text input needs a
+    // placeholder for `:placeholder-shown` to tell.
     assert!(
         roster.contains(
             "hx-trigger=\"every 3s [!this.querySelector('input:not([type=hidden]):focus, \
-             input:not([type=hidden]):not(:placeholder-shown)')]\""
+             input:not([type=hidden]):not(:placeholder-shown), details.more[open]')]\""
         ),
         "{roster}"
     );
