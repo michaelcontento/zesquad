@@ -3622,6 +3622,26 @@ async fn pages_have_link_preview_cards() {
     );
     assert_eq!(app.moved(&before).await, after);
     app.card(&after).await;
+
+    // A character's: what it is beside its render, said in the preview too.
+    let (_, page) = app.get(&squad).await;
+    let path = character_page(&page, 0);
+    let (_, page) = app.get(&path).await;
+    let card = og_image(&page);
+    assert!(card.starts_with(&format!("{path}/card.png?v=")), "{card}");
+    assert!(
+        page.contains(r#"<meta property="og:description" content="Aldric: Level 26 Night Elf"#),
+        "{page}"
+    );
+    assert!(page.contains(", in Raiders.\">"), "{page}");
+    app.card(&card).await;
+    assert_eq!(app.moved(&format!("{path}/card.png?v=old")).await, card);
+    // A private squad's character has no card of its own.
+    sqlx::query("UPDATE squads SET visibility = 'private'")
+        .execute(&app.db().await)
+        .await
+        .unwrap();
+    assert_eq!(app.get(&card).await.0, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

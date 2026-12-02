@@ -4,6 +4,17 @@
 {% block meta %}
   {#- A preview names the character only where it may name the squad. #}
   <meta property="og:title" content="{% if private %}zesquad{% else %}{{ m.name }} {{ m.surname }}{% endif %}">
+  {%- if let Some(c) = card %}
+  <meta property="og:description" content="{{ c.alt }}, in {{ squad_name }}.">
+  {%- endif %}
+{%- endblock %}
+{% block card %}
+  {%- if card.is_some() %}
+  {%- include "card_meta.html" %}
+  {%- else %}
+  {%- let card = nav.site_card() %}
+  {%- include "card_meta.html" %}
+  {%- endif %}
 {%- endblock %}
 {% block content %}
 <p class="crumbs"><a href="{{ squad_base() }}">{{ squad_name }}</a> › {{ m.name }} {{ m.surname }}</p>

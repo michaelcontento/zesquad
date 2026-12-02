@@ -115,6 +115,7 @@ pub fn router(state: AppState) -> Router {
         .route("/s/{squad}/characters/{id}/refresh", post(refresh))
         .route("/s/{squad}/c/{page}", get(character_page))
         .route("/s/{squad}/c/{page}/looks/{look}", get(character_look))
+        .route("/s/{squad}/c/{page}/card.png", get(character_card))
         .fallback(|| async { AppError::NotFound })
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
@@ -2086,6 +2087,8 @@ struct CharacterPage {
     history: Vec<EntryView>,
     /// Every kept render, oldest first; the newest is the big picture.
     looks: Vec<LookView>,
+    /// The link-preview card, where previews may name the character.
+    card: Option<CardMeta>,
 }
 
 impl CharacterPage {
@@ -2185,28 +2188,16 @@ async fn character_page(
     Path(path): Path<PagePath>,
 ) -> Result<CharacterPage> {
     let squad = &access.squad;
-    let character = db::character_by_page(&state.db, &squad.id, &path.page)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    let member = db::members(&state.db, &state.armory_cache, &squad.id)
-        .await?
-        .into_iter()
-        .find(|m| m.id == character.id)
-        .ok_or(AppError::NotFound)?;
     let now = db::now();
-    let colours = Colours(db::tag_colours(&state.db, &squad.id).await?);
-    let m = MemberView::new(
-        member,
-        now,
-        &colours,
-        state.armory_enabled.then_some(character.region),
-    );
+    let (character, m) = character_of(&state, squad, &path.page, now).await?;
     let (doll, professions, talents) = sheet(&m.profile);
     let kept = db::character_snapshots(&state.db, character.region, &character.key).await?;
     let history = history_view(&kept, (character.added_at, &squad.name), now);
     let base = character_path(&squad.id, &m.page_id);
     let renders = db::renders(&state.db, character.region, &character.key).await?;
-    let mut looks: Vec<LookView> = visible_renders(renders, character.added_at)
+    let visible = visible_renders(renders, character.added_at);
+    let newest = visible.first().map(|r| r.id);
+    let mut looks: Vec<LookView> = visible
         .into_iter()
         .map(|r| LookView {
             url: format!("{base}/looks/{}.png", r.id),
@@ -2221,6 +2212,16 @@ async fn character_page(
         })
         .collect();
     looks.reverse();
+    let card = (squad.visibility != Visibility::Private)
+        .then(|| {
+            let shown = character_card_of(&m, &squad.name, newest.is_some());
+            let v = character_card_digest(&shown, newest);
+            nav.card(
+                &format!("{base}/card.png?v={v}"),
+                format!("{}: {}", shown.name, shown.headline),
+            )
+        })
+        .flatten();
 
     Ok(CharacterPage {
         nav,
@@ -2233,7 +2234,33 @@ async fn character_page(
         talents,
         history,
         looks,
+        card,
     })
+}
+
+/// Squad `squad`'s character on page `page`, as its page shows it.
+async fn character_of(
+    state: &AppState,
+    squad: &db::Squad,
+    page: &str,
+    now: i64,
+) -> Result<(db::CharacterRef, MemberView)> {
+    let character = db::character_by_page(&state.db, &squad.id, page)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let member = db::members(&state.db, &state.armory_cache, &squad.id)
+        .await?
+        .into_iter()
+        .find(|m| m.id == character.id)
+        .ok_or(AppError::NotFound)?;
+    let colours = Colours(db::tag_colours(&state.db, &squad.id).await?);
+    let m = MemberView::new(
+        member,
+        now,
+        &colours,
+        state.armory_enabled.then_some(character.region),
+    );
+    Ok((character, m))
 }
 
 /// The character's level at `at`: the last one seen by then, or else the first seen after
@@ -4390,6 +4417,95 @@ fn squad_card_of(name: &str, roster: &Roster) -> card::SquadCard {
         summary: roster.summary.clone(),
         classes,
     }
+}
+
+/// A character's card: its newest render beside what it is. As with the page's previews, none
+/// for a private squad's.
+async fn character_card(
+    State(state): State<AppState>,
+    CanView(access): CanView,
+    Path(path): Path<PagePath>,
+    Query(q): Query<CardQuery>,
+) -> Result<Response> {
+    let squad = &access.squad;
+    if squad.visibility == Visibility::Private {
+        return Err(AppError::NotFound);
+    }
+    let (character, m) = character_of(&state, squad, &path.page, db::now()).await?;
+    let newest = visible_renders(
+        db::renders(&state.db, character.region, &character.key).await?,
+        character.added_at,
+    )
+    .first()
+    .map(|r| r.id);
+    let card = character_card_of(&m, &squad.name, newest.is_some());
+    let v = character_card_digest(&card, newest);
+    if q.v.as_deref() != Some(v.as_str()) {
+        return Ok(card_moved(&format!(
+            "{}/card.png?v={v}",
+            character_path(&squad.id, &m.page_id)
+        )));
+    }
+    let key = format!("character/{}/{}/{v}", squad.id, m.page_id);
+    if let Some(png) = state.cards.kept(&key) {
+        return Ok(png_response(&png));
+    }
+    let picture = match newest {
+        Some(id) => db::render_png(&state.db, character.region, &character.key, Some(id))
+            .await?
+            .map(Arc::new),
+        None => None,
+    };
+    draw_card(&state, key, || card::character(&card), picture).await
+}
+
+/// What a character's card shows, with its render when it has one (`picture`).
+fn character_card_of(m: &MemberView, squad: &str, picture: bool) -> card::CharacterCard {
+    let p = &m.profile;
+    let headline = [
+        p.level.map(|l| format!("Level {l}")),
+        p.race.clone(),
+        p.class.clone(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" ");
+    let place = [p.faction.as_deref().map(title_case), p.ruleset.clone()]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let talents = p
+        .talents
+        .iter()
+        .filter(|(_, points)| *points > 0)
+        .map(|(tree, points)| format!("{tree} {points}"))
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let professions = p
+        .professions
+        .iter()
+        .map(|pr| format!("{} {}", pr.name, pr.skill))
+        .collect::<Vec<_>>()
+        .join(" · ");
+    card::CharacterCard {
+        name: m.name.clone(),
+        surname: m.surname.clone(),
+        class: m.class_key.clone(),
+        headline,
+        guild: p.guild.clone(),
+        place,
+        talents,
+        professions,
+        squad: squad.to_owned(),
+        picture,
+    }
+}
+
+/// What a character's card URL is named by: what it says, and which render it shows.
+fn character_card_digest(card: &card::CharacterCard, render: Option<i64>) -> String {
+    digest(&format!("{}{render:?}", card::character(card)))
 }
 
 /// A short digest of what a card shows, for its URL.

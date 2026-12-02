@@ -135,8 +135,8 @@ impl Cards {
     }
 }
 
-/// `svg` as PNG, [`card::WIDTH`] by [`card::HEIGHT`]. Images come only from `icon`: the default
-/// resolver would read files the SVG names.
+/// `svg` as PNG, [`card::WIDTH`] by [`card::HEIGHT`]. Images come only from `icon` (an item's
+/// JPEG icon or a character's PNG render): the default resolver would read files the SVG names.
 fn render(
     svg: &str,
     fonts: Arc<usvg::fontdb::Database>,
@@ -148,10 +148,12 @@ fn render(
         image_href_resolver: usvg::ImageHrefResolver {
             resolve_data: Box::new(|_, _, _| None),
             resolve_string: Box::new(move |href, _| {
-                (href == card::ICON_HREF)
-                    .then(|| icon.clone())
-                    .flatten()
-                    .map(usvg::ImageKind::JPEG)
+                let icon = (href == card::ICON_HREF).then(|| icon.clone()).flatten()?;
+                Some(if icon.starts_with(b"\x89PNG") {
+                    usvg::ImageKind::PNG(icon)
+                } else {
+                    usvg::ImageKind::JPEG(icon)
+                })
             }),
         },
         ..usvg::Options::default()
@@ -231,6 +233,24 @@ mod tests {
             &*cards.draw("s", &squad, None).unwrap(),
         )
         .unwrap();
+        let look = std::fs::read(format!("{dir}/look.png")).ok().map(Arc::new);
+        let character = card::character(&card::CharacterCard {
+            name: "Aldric".into(),
+            surname: String::new(),
+            class: "warrior".into(),
+            headline: "Level 60 Human Warrior".into(),
+            guild: Some("Made Up Guild".into()),
+            place: "Alliance · PvP".into(),
+            talents: "Arms 31 · Fury 20".into(),
+            professions: "Mining 300 · Blacksmithing 285".into(),
+            squad: "Thursday raiders".into(),
+            picture: look.is_some(),
+        });
+        std::fs::write(
+            format!("{dir}/character.png"),
+            &*cards.draw("c", &character, look).unwrap(),
+        )
+        .unwrap();
         std::fs::write(
             format!("{dir}/site.png"),
             &*cards.draw("x", &card::site(), None).unwrap(),
@@ -246,6 +266,42 @@ mod tests {
         assert!(png.starts_with(b"\x89PNG"));
         assert!(png.len() > 10_000, "text was drawn: {} bytes", png.len());
         assert_eq!(cards.kept("site").unwrap(), png);
+    }
+
+    /// How wide `s` comes out drawn, from its first ink to its last.
+    fn drawn(cards: &Cards, s: &str, size: f64, bold: bool) -> f64 {
+        let weight = if bold { 700 } else { 400 };
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="3000" height="300"><text x="10" y="200" font-size="{size}" font-weight="{weight}">{}</text></svg>"#,
+            card::escape(s)
+        );
+        let options = usvg::Options {
+            fontdb: cards.fonts.clone(),
+            font_family: "Inter".to_owned(),
+            ..usvg::Options::default()
+        };
+        let tree = usvg::Tree::from_str(&svg, &options).unwrap();
+        f64::from(tree.root().abs_bounding_box().unwrap().width())
+    }
+
+    #[test]
+    fn widths_are_what_inter_draws() {
+        // The table counts each letter's whole advance, so it's a little wider than the ink,
+        // never narrower.
+        let cards = Cards::new(false).unwrap();
+        for (s, bold) in [
+            ("2 Mage", true),
+            ("14 Warrior", true),
+            ("Pattern: Skulker's Leather Gauntlets", true),
+            ("Level 60 Night Elf Druid", false),
+            ("Europe · Alliance PvE", false),
+        ] {
+            let (table, ink) = (card::width(s, 36.0, bold), drawn(&cards, s, 36.0, bold));
+            assert!(
+                table >= ink && table < ink * 1.06 + 6.0,
+                "{s}: {table} for {ink}"
+            );
+        }
     }
 
     #[test]

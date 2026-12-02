@@ -63,8 +63,8 @@ pub fn item(card: &ItemCard) -> String {
             quality_colour(&card.quality)
         );
     }
-    let name_room = f64::from(WIDTH) - text_x - MARGIN - 190.0;
-    let (name, size) = fit(&card.name, name_room, 64.0, 30.0);
+    let name_room = f64::from(WIDTH) - text_x - MARGIN - mark_room();
+    let (name, size) = fit(&card.name, name_room, (64.0, 30.0), true);
     svg.push_str(&text(
         (text_x, MARGIN + 66.0),
         size,
@@ -155,53 +155,171 @@ pub struct SquadCard {
     pub classes: Vec<(String, String, usize)>,
 }
 
-/// How far apart the class chips are, and how tall.
+/// How far apart the class chips are, how tall, and their text's size.
 const CHIP_GAP: f64 = 18.0;
-const CHIP_HEIGHT: f64 = 64.0;
+const CHIP_HEIGHT: f64 = 76.0;
+const CHIP_TEXT: f64 = 36.0;
 
-/// A squad's card as SVG.
+/// A squad's card as SVG: the name big at the top, the class chips along the bottom.
 #[must_use]
 pub fn squad(card: &SquadCard) -> String {
     let mut svg = open(ACCENT, true);
     let (name, size) = fit(
         &card.name,
-        f64::from(WIDTH) - 2.0 * MARGIN - 190.0,
-        72.0,
-        40.0,
+        f64::from(WIDTH) - 2.0 * MARGIN - mark_room(),
+        (96.0, 44.0),
+        true,
     );
-    svg.push_str(&text((MARGIN, MARGIN + 66.0), size, true, TEXT, &name));
+    svg.push_str(&text((MARGIN, MARGIN + 88.0), size, true, TEXT, &name));
     svg.push_str(&text(
-        (MARGIN, MARGIN + 116.0),
-        32.0,
+        (MARGIN, MARGIN + 148.0),
+        36.0,
         false,
         MUTED,
         &card.summary,
     ));
-    // A chip a class, in its colour, row after row while they fit.
+    // A chip a class, in its colour, in rows from the left, as many rows as fit below the
+    // summary; then the rows go to the bottom.
     let right = f64::from(WIDTH) - MARGIN;
-    let (mut x, mut y) = (MARGIN, 290.0);
+    let most_rows = 3;
+    let mut rows: Vec<Vec<(f64, &str, String)>> = vec![Vec::new()];
+    let mut x = MARGIN;
     for (key, class, n) in &card.classes {
         let label = format!("{n} {class}");
-        // Bold digits and capitals at 30 pixels run about 16 a character.
-        #[allow(clippy::cast_precision_loss)] // short labels
-        let width = label.chars().count() as f64 * 16.0 + 48.0;
-        if x + width > right {
+        let wide = width(&label, CHIP_TEXT, true) + 2.0 * 28.0;
+        if x + wide > right && x > MARGIN {
+            if rows.len() == most_rows {
+                break;
+            }
+            rows.push(Vec::new());
             x = MARGIN;
-            y += CHIP_HEIGHT + CHIP_GAP;
         }
-        if y + CHIP_HEIGHT > f64::from(HEIGHT) - 40.0 {
-            break;
+        if let Some(row) = rows.last_mut() {
+            row.push((wide, class_colour(key), label));
         }
-        let colour = class_colour(key);
+        x += wide + CHIP_GAP;
+    }
+    #[allow(clippy::cast_precision_loss)] // at most three rows
+    let mut y =
+        f64::from(HEIGHT) - MARGIN - rows.len() as f64 * (CHIP_HEIGHT + CHIP_GAP) + CHIP_GAP;
+    for row in rows {
+        let mut x = MARGIN;
+        for (wide, colour, label) in row {
+            let _ = write!(
+                svg,
+                r#"<rect x="{x}" y="{y}" width="{wide}" height="{CHIP_HEIGHT}" rx="{r}" fill="{colour}" fill-opacity="0.12" stroke="{colour}" stroke-width="2"/><text x="{tx}" y="{ty}" font-size="{CHIP_TEXT}" font-weight="700" fill="{colour}">{}</text>"#,
+                escape(&label),
+                r = CHIP_HEIGHT / 2.0,
+                tx = x + 28.0,
+                ty = y + CHIP_HEIGHT / 2.0 + CHIP_TEXT * 0.36,
+            );
+            x += wide + CHIP_GAP;
+        }
+        y += CHIP_HEIGHT + CHIP_GAP;
+    }
+    close(svg)
+}
+
+/// What a character's card shows. Shown only where the page may name the character.
+#[derive(Debug, Clone, Default)]
+pub struct CharacterCard {
+    /// The name, and the surname after it, when it has one.
+    pub name: String,
+    pub surname: String,
+    /// The class's key, for its colour: `warrior`; empty when unknown.
+    pub class: String,
+    /// `Level 60 Human Warrior`.
+    pub headline: String,
+    /// The guild's name, without the brackets.
+    pub guild: Option<String>,
+    /// `Alliance · PvP`.
+    pub place: String,
+    /// `Arms 31 · Fury 20`.
+    pub talents: String,
+    /// `Tailoring 300 · Enchanting 275`.
+    pub professions: String,
+    /// The squad the page is in.
+    pub squad: String,
+    /// Whether the server has the character's render to draw ([`ICON_HREF`]): a transparent
+    /// full-body picture, about twice as tall as wide.
+    pub picture: bool,
+}
+
+/// A character's card as SVG: the render on the right, what they are on the left.
+#[must_use]
+pub fn character(card: &CharacterCard) -> String {
+    let colour = class_colour(&card.class);
+    let mut svg = open(colour, false);
+    // The render stands on the bottom edge, as tall as the card allows.
+    let (pic_h, pic_w) = (590.0, 302.0);
+    let pic_x = f64::from(WIDTH) - MARGIN + 16.0 - pic_w;
+    if card.picture {
         let _ = write!(
             svg,
-            r#"<rect x="{x}" y="{y}" width="{width}" height="{CHIP_HEIGHT}" rx="32" fill="{colour}" fill-opacity="0.12" stroke="{colour}" stroke-width="2"/><text x="{tx}" y="{ty}" font-size="30" font-weight="700" fill="{colour}">{}</text>"#,
-            escape(&label),
-            tx = x + 24.0,
-            ty = y + 43.0,
+            r#"<image href="{ICON_HREF}" x="{pic_x}" y="{y}" width="{pic_w}" height="{pic_h}" preserveAspectRatio="xMidYMax meet"/>"#,
+            y = f64::from(HEIGHT) - pic_h,
         );
-        x += width + CHIP_GAP;
     }
+    let room = if card.picture {
+        pic_x - MARGIN - 24.0
+    } else {
+        f64::from(WIDTH) - 2.0 * MARGIN
+    };
+    let full = if card.surname.is_empty() {
+        card.name.clone()
+    } else {
+        format!("{} {}", card.name, card.surname)
+    };
+    let (name, size) = fit(&full, room, (88.0, 44.0), true);
+    // The surname, when it fits whole, is lighter.
+    let named = match name.strip_prefix(&card.name) {
+        Some(rest) if !rest.is_empty() && !name.ends_with('…') => format!(
+            r#"<tspan>{}</tspan><tspan fill="{MUTED}" font-weight="400">{}</tspan>"#,
+            escape(&card.name),
+            escape(rest)
+        ),
+        _ => escape(&name),
+    };
+    let mut y = MARGIN + 80.0;
+    let _ = write!(
+        svg,
+        r#"<text x="{MARGIN}" y="{y}" font-size="{size}" font-weight="700" fill="{colour}">{named}</text>"#
+    );
+    let mut line = |svg: &mut String, gap: f64, (size, bold, fill): (f64, bool, &str), s: &str| {
+        if s.is_empty() {
+            return;
+        }
+        y += gap;
+        let (s, size) = fit(s, room, (size, size * 0.75), bold);
+        svg.push_str(&text((MARGIN, y), size, bold, fill, &s));
+    };
+    line(&mut svg, 64.0, (40.0, true, TEXT), &card.headline);
+    if let Some(guild) = &card.guild {
+        line(&mut svg, 52.0, (34.0, false, TEXT), &format!("<{guild}>"));
+    }
+    line(&mut svg, 50.0, (30.0, false, MUTED), &card.place);
+    let mut facts = |svg: &mut String, label: &str, s: &str| {
+        if s.is_empty() {
+            return;
+        }
+        line(svg, 66.0, (22.0, true, MUTED), label);
+        line(svg, 42.0, (32.0, false, TEXT), s);
+    };
+    facts(&mut svg, "TALENTS", &card.talents);
+    facts(&mut svg, "PROFESSIONS", &card.professions);
+    // The site's name, and the squad's, at the bottom: the render has the top-right corner.
+    let (squad, _) = fit(
+        &card.squad,
+        room - width("zesquad  ·  ", 26.0, true),
+        (26.0, 26.0),
+        false,
+    );
+    let _ = write!(
+        svg,
+        r#"<text x="{MARGIN}" y="{y}" font-size="26" fill="{MUTED}"><tspan font-weight="700" fill="{ACCENT}">zesquad</tspan><tspan>  ·  {}</tspan></text>"#,
+        escape(&squad),
+        y = f64::from(HEIGHT) - 48.0,
+    );
     close(svg)
 }
 
@@ -254,6 +372,11 @@ fn open(band: &str, named: bool) -> String {
     svg
 }
 
+/// How much of the top line the site's name in the corner takes, with a gap before it.
+fn mark_room() -> f64 {
+    width("zesquad", 30.0, true) + 32.0
+}
+
 fn close(mut svg: String) -> String {
     svg.push_str("</svg>");
     svg
@@ -268,25 +391,66 @@ fn text((x, y): (f64, f64), size: f64, bold: bool, fill: &str, content: &str) ->
     )
 }
 
-/// Inter's glyphs average about this much of the font size across, bold a bit more; enough
-/// to keep a line inside its room without measuring it.
-const ADVANCE: f64 = 0.6;
+/// How far Inter moves on after each printable ASCII character, from `' '` to `'~'`, in
+/// thousandths of the font size: regular, then bold. Measured by drawing them (the server's
+/// card tests check a few); kerning is left out, which errs wide.
+const ADVANCES: [[u16; 95]; 2] = [
+    [
+        281, 288, 466, 633, 642, 982, 644, 300, 365, 365, 645, 662, 288, 460, 288, 360, 631, 407,
+        610, 618, 646, 593, 620, 566, 619, 620, 288, 302, 662, 662, 662, 511, 966, 690, 654, 730,
+        722, 601, 590, 746, 743, 269, 571, 672, 565, 903, 753, 765, 639, 765, 644, 642, 646, 744,
+        690, 985, 682, 679, 629, 365, 360, 365, 471, 490, 323, 562, 612, 571, 612, 583, 370, 613,
+        591, 242, 242, 549, 242, 876, 591, 600, 612, 612, 392, 528, 342, 591, 572, 818, 546, 572,
+        552, 426, 333, 426, 662,
+    ],
+    [
+        237, 338, 552, 649, 655, 1016, 672, 339, 377, 377, 673, 679, 334, 468, 334, 388, 674, 431,
+        630, 646, 676, 622, 649, 582, 651, 649, 334, 343, 679, 679, 679, 560, 1016, 747, 662, 740,
+        722, 607, 587, 750, 747, 281, 584, 719, 565, 932, 762, 771, 648, 777, 657, 655, 667, 732,
+        747, 1038, 738, 731, 664, 377, 388, 377, 487, 528, 365, 581, 630, 588, 630, 596, 398, 632,
+        623, 271, 271, 580, 271, 913, 623, 613, 630, 630, 423, 560, 383, 623, 612, 850, 580, 615,
+        573, 469, 372, 469, 679,
+    ],
+];
+/// What anything else is taken to need: about a wide letter, so accented names still fit.
+const OTHER_ADVANCE: u16 = 680;
+
+/// How wide `text` is drawn at `size`, in pixels.
+#[must_use]
+pub fn width(text: &str, size: f64, bold: bool) -> f64 {
+    let table = &ADVANCES[usize::from(bold)];
+    let thousandths: u32 = text
+        .chars()
+        .map(|c| {
+            u32::from(c)
+                .checked_sub(u32::from(' '))
+                .and_then(|i| table.get(usize::try_from(i).ok()?))
+                .copied()
+                .unwrap_or(OTHER_ADVANCE)
+        })
+        .map(u32::from)
+        .sum();
+    f64::from(thousandths) * size / 1000.0
+}
 
 /// `text` at the largest size from `max` down to `min` that fits in `room` pixels, cut short
 /// with `…` when even `min` doesn't.
 #[must_use]
-pub fn fit(text: &str, room: f64, max: f64, min: f64) -> (String, f64) {
-    #[allow(clippy::cast_precision_loss)] // names are short
-    let chars = text.chars().count() as f64;
-    let size = (room / (chars * ADVANCE)).clamp(min, max);
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a small positive count
-    let fits = (room / (size * ADVANCE)) as usize;
-    if text.chars().count() <= fits {
-        (text.to_owned(), size)
+pub fn fit(text: &str, room: f64, (max, min): (f64, f64), bold: bool) -> (String, f64) {
+    let at_one = width(text, 1.0, bold);
+    let size = if at_one > 0.0 {
+        (room / at_one).clamp(min, max)
     } else {
-        let cut: String = text.chars().take(fits.saturating_sub(1)).collect();
-        (format!("{}…", cut.trim_end()), size)
+        max
+    };
+    if width(text, size, bold) <= room {
+        return (text.to_owned(), size);
     }
+    let mut cut = text.to_owned();
+    while !cut.is_empty() && width(&format!("{}…", cut.trim_end()), size, bold) > room {
+        cut.pop();
+    }
+    (format!("{}…", cut.trim_end()), size)
 }
 
 /// `s` safe inside SVG text and attributes.
@@ -405,18 +569,59 @@ mod tests {
     }
 
     #[test]
+    fn character_cards_say_what_they_are_beside_their_picture() {
+        let svg = character(&CharacterCard {
+            name: "Aldric".into(),
+            surname: "the Bold".into(),
+            class: "warrior".into(),
+            headline: "Level 60 Human Warrior".into(),
+            guild: Some("Made Up".into()),
+            place: "Alliance · PvP".into(),
+            talents: "Arms 31 · Fury 20".into(),
+            professions: String::new(),
+            squad: "Thursday raiders".into(),
+            picture: true,
+        });
+        assert!(
+            svg.contains(r##"fill="#c69b6d"><tspan>Aldric</tspan><tspan fill="#a39d8d" font-weight="400"> the Bold</tspan>"##),
+            "{svg}"
+        );
+        assert!(svg.contains(">&lt;Made Up&gt;</text>"));
+        assert!(svg.contains(">Arms 31 · Fury 20</text>"));
+        assert!(svg.contains(">TALENTS</text>") && !svg.contains("PROFESSIONS"));
+        assert!(svg.contains("  ·  Thursday raiders</tspan>"));
+        assert!(svg.contains(r#"<image href="icon""#));
+    }
+
+    #[test]
+    fn widths_add_up_and_bold_is_wider() {
+        assert!((width("", 30.0, true)).abs() < f64::EPSILON);
+        assert!((width("Mage", 1000.0, false) - 2661.0).abs() < 1.0);
+        assert!(width("Warrior", 30.0, true) > width("Warrior", 30.0, false));
+        // Anything past ASCII still counts.
+        assert!(width("Zoë", 30.0, true) > width("Zo", 30.0, true));
+    }
+
+    #[test]
     fn long_names_shrink_then_get_cut() {
         assert_eq!(
-            fit("Mooncloth", 700.0, 64.0, 36.0),
+            fit("Mooncloth", 700.0, (64.0, 36.0), true),
             ("Mooncloth".into(), 64.0)
         );
         // An item card's room for the name, beside the icon.
-        let (name, size) = fit("Pattern: Skulker's Leather Gauntlets", 730.0, 64.0, 30.0);
+        let (name, size) = fit(
+            "Pattern: Skulker's Leather Gauntlets",
+            730.0,
+            (64.0, 30.0),
+            true,
+        );
         assert!((30.0..64.0).contains(&size));
         assert_eq!(name, "Pattern: Skulker's Leather Gauntlets");
-        let (name, size) = fit(&"x".repeat(100), 700.0, 64.0, 36.0);
+        assert!(width(&name, size, true) <= 730.0);
+        let (name, size) = fit(&"x".repeat(100), 700.0, (64.0, 36.0), true);
         assert!((size - 36.0).abs() < f64::EPSILON);
         assert!(name.ends_with('…') && name.chars().count() < 100);
+        assert!(width(&name, size, true) <= 700.0);
     }
 
     proptest! {
@@ -425,8 +630,9 @@ mod tests {
             let svg = squad(&SquadCard { name: name.clone(), ..SquadCard::default() });
             // Nothing from the name opens an element of its own.
             prop_assert_eq!(svg.matches('<').count(), squad(&SquadCard::default()).matches('<').count());
-            let (fitted, _) = fit(&name, 700.0, 64.0, 36.0);
+            let (fitted, size) = fit(&name, 700.0, (64.0, 36.0), true);
             prop_assert!(fitted.chars().count() <= name.chars().count().max(1));
+            prop_assert!(width(&fitted, size, true) <= 700.0);
         }
     }
 }
