@@ -2,7 +2,7 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
-## 2026.12.01
+## 2026.12.01.9
 
 ### Features
 
