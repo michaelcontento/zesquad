@@ -135,6 +135,16 @@ impl Cards {
     }
 }
 
+/// A PNG's width and height, from its header.
+#[must_use]
+pub fn png_size(png: &[u8]) -> Option<(u32, u32)> {
+    if !png.starts_with(b"\x89PNG\r\n\x1a\n") || png.get(12..16) != Some(b"IHDR") {
+        return None;
+    }
+    let number = |at: usize| Some(u32::from_be_bytes(png.get(at..at + 4)?.try_into().ok()?));
+    Some((number(16)?, number(20)?))
+}
+
 /// `svg` as PNG, [`card::WIDTH`] by [`card::HEIGHT`]. Images come only from `icon` (an item's
 /// JPEG icon or a character's PNG render): the default resolver would read files the SVG names.
 fn render(
@@ -244,7 +254,7 @@ mod tests {
             talents: "Arms 31 · Fury 20".into(),
             professions: "Mining 300 · Blacksmithing 285".into(),
             squad: "Thursday raiders".into(),
-            picture: look.is_some(),
+            picture: look.as_deref().and_then(|png| png_size(png)),
         });
         std::fs::write(
             format!("{dir}/character.png"),
@@ -302,6 +312,17 @@ mod tests {
                 "{s}: {table} for {ink}"
             );
         }
+    }
+
+    #[test]
+    fn png_sizes_come_from_the_header() {
+        let png = Cards::new(false)
+            .unwrap()
+            .draw("site", &card::site(), None)
+            .unwrap();
+        assert_eq!(png_size(&png), Some((card::WIDTH, card::HEIGHT)));
+        assert_eq!(png_size(b"\xff\xd8\xff not a png"), None);
+        assert_eq!(png_size(&png[..20]), None);
     }
 
     #[test]

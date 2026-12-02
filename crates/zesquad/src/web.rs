@@ -2214,7 +2214,7 @@ async fn character_page(
     looks.reverse();
     let card = (squad.visibility != Visibility::Private)
         .then(|| {
-            let shown = character_card_of(&m, &squad.name, newest.is_some());
+            let shown = character_card_of(&m, &squad.name, None);
             let v = character_card_digest(&shown, newest);
             nav.card(
                 &format!("{base}/card.png?v={v}"),
@@ -4438,7 +4438,7 @@ async fn character_card(
     )
     .first()
     .map(|r| r.id);
-    let card = character_card_of(&m, &squad.name, newest.is_some());
+    let card = character_card_of(&m, &squad.name, None);
     let v = character_card_digest(&card, newest);
     if q.v.as_deref() != Some(v.as_str()) {
         return Ok(card_moved(&format!(
@@ -4456,11 +4456,21 @@ async fn character_card(
             .map(Arc::new),
         None => None,
     };
+    let card = card::CharacterCard {
+        picture: picture
+            .as_deref()
+            .and_then(|png| crate::cards::png_size(png)),
+        ..card
+    };
     draw_card(&state, key, || card::character(&card), picture).await
 }
 
-/// What a character's card shows, with its render when it has one (`picture`).
-fn character_card_of(m: &MemberView, squad: &str, picture: bool) -> card::CharacterCard {
+/// What a character's card shows, with its render when it has one (`picture`, its size).
+fn character_card_of(
+    m: &MemberView,
+    squad: &str,
+    picture: Option<(u32, u32)>,
+) -> card::CharacterCard {
     let p = &m.profile;
     let headline = [
         p.level.map(|l| format!("Level {l}")),
@@ -4503,9 +4513,14 @@ fn character_card_of(m: &MemberView, squad: &str, picture: bool) -> card::Charac
     }
 }
 
-/// What a character's card URL is named by: what it says, and which render it shows.
+/// What a character's card URL is named by: what it says, and which render it shows (whose
+/// size the page doesn't know, so it's left out).
 fn character_card_digest(card: &card::CharacterCard, render: Option<i64>) -> String {
-    digest(&format!("{}{render:?}", card::character(card)))
+    let words = card::CharacterCard {
+        picture: None,
+        ..card.clone()
+    };
+    digest(&format!("{}{render:?}", card::character(&words)))
 }
 
 /// A short digest of what a card shows, for its URL.

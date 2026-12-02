@@ -240,30 +240,40 @@ pub struct CharacterCard {
     pub professions: String,
     /// The squad the page is in.
     pub squad: String,
-    /// Whether the server has the character's render to draw ([`ICON_HREF`]): a transparent
-    /// full-body picture, about twice as tall as wide.
-    pub picture: bool,
+    /// The size in pixels of the character's render, when the server has it to draw
+    /// ([`ICON_HREF`]): a transparent full-body picture, cropped to the character, so wider
+    /// when it holds something out.
+    pub picture: Option<(u32, u32)>,
 }
+
+/// How tall a character's render is drawn, and how wide it may get.
+const PICTURE_HEIGHT: f64 = 590.0;
+const PICTURE_WIDEST: f64 = 500.0;
+/// The text beside a render never runs wider than beside a slim one.
+const TEXT_WIDEST: f64 = 720.0;
 
 /// A character's card as SVG: the render on the right, what they are on the left.
 #[must_use]
 pub fn character(card: &CharacterCard) -> String {
     let colour = class_colour(&card.class);
     let mut svg = open(colour, false);
-    // The render stands on the bottom edge, as tall as the card allows.
-    let (pic_h, pic_w) = (590.0, 302.0);
-    let pic_x = f64::from(WIDTH) - MARGIN + 16.0 - pic_w;
-    if card.picture {
-        let _ = write!(
-            svg,
-            r#"<image href="{ICON_HREF}" x="{pic_x}" y="{y}" width="{pic_w}" height="{pic_h}" preserveAspectRatio="xMidYMax meet"/>"#,
-            y = f64::from(HEIGHT) - pic_h,
-        );
-    }
-    let room = if card.picture {
-        pic_x - MARGIN - 24.0
-    } else {
-        f64::from(WIDTH) - 2.0 * MARGIN
+    // The render stands on the bottom edge, as tall as the card allows, so every character is
+    // drawn the same size; one holding a staff out is wider, and only when even the widest
+    // room is too narrow is it made smaller.
+    let room = match card.picture {
+        Some((w, h)) if w > 0 && h > 0 => {
+            let (w, h) = (f64::from(w), f64::from(h));
+            let scale = (PICTURE_HEIGHT / h).min(PICTURE_WIDEST / w);
+            let (pic_w, pic_h) = (w * scale, h * scale);
+            let pic_x = f64::from(WIDTH) - MARGIN + 16.0 - pic_w;
+            let _ = write!(
+                svg,
+                r#"<image href="{ICON_HREF}" x="{pic_x}" y="{y}" width="{pic_w}" height="{pic_h}"/>"#,
+                y = f64::from(HEIGHT) - pic_h,
+            );
+            (pic_x - MARGIN - 24.0).min(TEXT_WIDEST)
+        }
+        _ => f64::from(WIDTH) - 2.0 * MARGIN,
     };
     let full = if card.surname.is_empty() {
         card.name.clone()
@@ -580,7 +590,7 @@ mod tests {
             talents: "Arms 31 · Fury 20".into(),
             professions: String::new(),
             squad: "Thursday raiders".into(),
-            picture: true,
+            picture: Some((338, 600)),
         });
         assert!(
             svg.contains(r##"fill="#c69b6d"><tspan>Aldric</tspan><tspan fill="#a39d8d" font-weight="400"> the Bold</tspan>"##),
@@ -591,6 +601,39 @@ mod tests {
         assert!(svg.contains(">TALENTS</text>") && !svg.contains("PROFESSIONS"));
         assert!(svg.contains("  ·  Thursday raiders</tspan>"));
         assert!(svg.contains(r#"<image href="icon""#));
+    }
+
+    /// The drawn render's `(x, width, height)`.
+    fn drawn_picture(svg: &str) -> (f64, f64, f64) {
+        let image = &svg[svg.find("<image").unwrap()..];
+        let attr = |name: &str| -> f64 {
+            let at = image.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+            image[at..at + image[at..].find('"').unwrap()]
+                .parse()
+                .unwrap()
+        };
+        (attr("x"), attr("width"), attr("height"))
+    }
+
+    #[test]
+    fn renders_are_drawn_the_same_height_however_wide() {
+        let card = |picture| {
+            character(&CharacterCard {
+                name: "Aldric".into(),
+                professions: "Alchemy 225 · Herbalism 250".into(),
+                picture: Some(picture),
+                ..CharacterCard::default()
+            })
+        };
+        let (slim_x, _, slim) = drawn_picture(&card((338, 600)));
+        // Holding a staff out.
+        let (wide_x, wide_w, wide) = drawn_picture(&card((617, 740)));
+        assert!((slim - PICTURE_HEIGHT).abs() < 1.0 && (wide - PICTURE_HEIGHT).abs() < 1.0);
+        assert!(wide_x < slim_x && wide_w <= PICTURE_WIDEST);
+        // Wider than any room: smaller, but never past the text.
+        let (x, w, h) = drawn_picture(&card((1600, 600)));
+        assert!((w - PICTURE_WIDEST).abs() < 1.0 && h < PICTURE_HEIGHT);
+        assert!(x > MARGIN + 300.0);
     }
 
     #[test]
