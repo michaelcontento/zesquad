@@ -386,7 +386,9 @@ level reached, uncommon or better gear never worn before, and profession ranks, 
 squad adding the character at its level then; the newest 60 are shown. Below it, the renders
 kept since, newest first like the history ("Looks"), served from `armory_renders` at
 `/s/{squad}/c/{id}/looks/{render}.png` with a year's private cache, since a kept render never
-changes; each links to itself at full size. Roster names and Discord card titles link to it.
+changes; each links to itself at full size, and `static/lightbox.js` opens it in a `<dialog>`
+instead, stepping through the others with the arrow keys. Roster names and Discord card titles
+link to it.
 
 The page leads with that story, since it's what the Armory can't show: the header sums it up
 (the level then and now, how many items were new, the newest step in each profession:

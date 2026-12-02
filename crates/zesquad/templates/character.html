@@ -109,9 +109,10 @@
   <h2>Looks</h2>
   <div class="looks">
     {% for l in looks %}
-    <figure class="look"><a href="{{ l.url }}" title="Full size"><img src="{{ l.url }}" alt="{{ m.name }} at {{ l.caption }}" loading="lazy"></a><figcaption>{{ l.caption }}</figcaption></figure>
+    <figure class="look"><a href="{{ l.url }}" title="Full size" data-look data-caption="{{ l.caption }}"><img src="{{ l.url }}" alt="{{ m.name }} {{ m.surname }}, {{ l.caption }}" loading="lazy"></a><figcaption>{{ l.caption }}</figcaption></figure>
     {% endfor %}
   </div>
+  <script src="{{ crate::assets::base() }}/lightbox.js" defer></script>
   {% endif %}
 </section>
 </div>

@@ -1802,6 +1802,69 @@ async fn a_character_the_armory_does_not_know_says_so_on_its_page() {
 }
 
 #[tokio::test]
+async fn looks_are_links_a_script_opens_bigger() {
+    let app = app(true).await;
+    let squad = app.squad("Raiders").await;
+    app.add(&squad, "Aldric-Thornwood", "").await;
+    let page = app.wait_for(&squad, "Level 26").await;
+    let path = character_page(&page, 0);
+    let (_, one) = app.get(&path).await;
+    assert!(
+        !one.contains("lightbox.js"),
+        "one look is the big picture, no strip: {one}"
+    );
+
+    // New gear is what makes the sync fetch the render again.
+    let member = member_id(&page, 0);
+    app.fake.level.store(27, Ordering::SeqCst);
+    app.fake.render_changed.store(true, Ordering::SeqCst);
+    app.fake.gear.lock().unwrap().push(equipped(
+        9001,
+        "Gloves of the Quiet Lantern",
+        "Hands",
+        "rare",
+    ));
+    app.post(&format!("{squad}/characters/{member}/refresh"), &[])
+        .await;
+    app.wait_for(&squad, "Level 27").await;
+    let (_, two) = app.get(&path).await;
+    // Without script, each look is a link to its picture; the script reads the same link.
+    let strip = two
+        .split(">Looks<")
+        .nth(1)
+        .and_then(|s| s.split("</section>").next())
+        .unwrap();
+    let links: Vec<&str> = strip
+        .split("<a href=\"")
+        .skip(1)
+        .map(|s| s.split('"').next().unwrap())
+        .collect();
+    assert_eq!(links.len(), 2, "{strip}");
+    for link in &links {
+        assert!(link.starts_with(&format!("{path}/looks/")), "{link}");
+        assert_eq!(app.get(link).await.0, StatusCode::OK, "{link}");
+    }
+    assert!(
+        strip.contains("title=\"Full size\" data-look data-caption=\"Level 27 · today\">"),
+        "{strip}"
+    );
+    let script = strip
+        .split("<script src=\"")
+        .nth(1)
+        .and_then(|s| s.split('"').next())
+        .unwrap();
+    assert!(script.ends_with("/lightbox.js"), "{script}");
+    let r = app.get_with(script, "").await;
+    assert_eq!(r.status(), StatusCode::OK);
+    assert!(
+        r.headers()[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .contains("javascript")
+    );
+}
+
+#[tokio::test]
 async fn a_squad_sees_nothing_from_before_it_added_a_character() {
     let app = app(true).await;
     // One squad has had the character for a while: levelled, new gear, a new look.
