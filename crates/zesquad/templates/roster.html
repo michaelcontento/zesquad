@@ -9,22 +9,24 @@
   <div class="adding">
   {%- if roster.editable %}
   <form method="post" action="{{ base }}/characters" class="add row"
-    hx-post="{{ base }}/characters" hx-target="#roster" hx-swap="outerHTML">
+    hx-post="{{ base }}/characters" hx-target="#roster" hx-swap="outerHTML" hx-disabled-elt="find button">
     <input type="hidden" name="filter" value="{{ roster.filter_value() }}"><input type="hidden" name="sort" value="{{ roster.sort_value() }}">
     <label class="grow">
       <span class="visually-hidden">Character</span>
-      <input name="character" value="{{ roster.form.character_input }}" placeholder="Name-Surname" required autocomplete="off">
+      <input name="character" value="{{ roster.form.character_input }}" placeholder="Name-Surname" required autocomplete="off"
+        {%- if roster.form.error_on == "character" %} aria-invalid="true" aria-describedby="add-error"{% endif %}>
     </label>
     <label class="grow">
       <span class="visually-hidden">Tags</span>
-      <input name="tags" value="{{ roster.form.tags_input }}" placeholder="tags (optional), e.g. raid, tank" autocomplete="off">
+      <input name="tags" value="{{ roster.form.tags_input }}" placeholder="tags (optional), e.g. raid, tank" autocomplete="off"
+        {%- if roster.form.error_on == "tags" %} aria-invalid="true" aria-describedby="add-error"{% endif %}>
     </label>
     <button type="submit">Add</button>
   </form>
   {%- else %}
   <p class="hint">Ask a member for the invite link to edit.</p>
   {%- endif %}
-  {% if let Some(error) = roster.form.error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  {% if let Some(error) = roster.form.error %}<p class="error" role="alert" id="add-error">{{ error }}</p>{% endif %}
   {% if let Some(who) = roster.form.added %}<p class="notice" role="status">Added {{ who }}.{% if roster.armory_enabled %} Looking them up on the Armory.{% endif %}</p>{% endif %}
   {% if !roster.armory_enabled %}<p class="hint">Armory lookups are off on this server, so only names and tags are shown.</p>{% endif %}
   </div>
@@ -68,10 +70,10 @@
   {% if roster.total > 0 %}
   <div class="overview row">
     <p class="summary grow">{{ roster.summary }}</p>
-    <nav class="sorts" aria-label="Sort by">
-      Sort by
+    <nav class="sorts segmented" aria-label="Sort by">
+      <span class="segmented-label" aria-hidden="true">Sort</span>
       {%- for s in Sort::ALL %}
-      <a href="{{ roster.sort_link(*s) }}"{% if roster.is_sort(*s) %} aria-current="true"{% endif %}>{{ s.label() }}</a>
+      <a href="{{ roster.sort_link(*s) }}" class="segment{% if roster.is_sort(*s) %} on{% endif %}"{% if roster.is_sort(*s) %} aria-current="true"{% endif %}>{{ s.label() }}</a>
       {%- endfor %}
     </nav>
   </div>

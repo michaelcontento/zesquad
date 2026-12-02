@@ -2389,7 +2389,10 @@ async fn the_roster_sorts_and_sums_up() {
     // the sort, and among them the same order.
     let (_, page) = app.get(&squad).await;
     assert_eq!(member_names(&page), ["Aldric", "Bryn", "Zora"], "{page}");
-    assert!(page.contains("aria-current=\"true\">level<"), "{page}");
+    assert!(
+        page.contains("class=\"segment on\" aria-current=\"true\">level<"),
+        "{page}"
+    );
     assert!(!page.contains(">added<"), "{page}");
     assert!(
         page.contains("3 characters · 1 at level 26 · 1 Alliance"),
@@ -2477,8 +2480,34 @@ async fn bad_input_is_explained_and_kept() {
         .await;
     assert_eq!(status, StatusCode::OK, "htmx only swaps 2xx responses");
     assert!(roster.starts_with("<section id=\"roster\""), "{roster}");
-    assert!(roster.contains("enter the character as Name-Surname"));
-    assert!(roster.contains("value=\"Aldric\""), "keeps what was typed");
+    assert!(
+        roster.contains("id=\"add-error\">Check “Aldric”: enter the character as Name-Surname.<"),
+        "{roster}"
+    );
+    assert!(
+        roster.contains("value=\"Aldric\" placeholder=\"Name-Surname\" required autocomplete=\"off\" aria-invalid=\"true\" aria-describedby=\"add-error\""),
+        "keeps what was typed, marked for screen readers: {roster}"
+    );
+    // While it sends, its button is off.
+    assert!(
+        roster.contains("hx-disabled-elt=\"find button\""),
+        "{roster}"
+    );
+    let (_, roster) = app
+        .htmx(
+            &format!("{squad}/characters"),
+            &[("character", "Aldric-Thornwood"), ("tags", &"x".repeat(33))],
+        )
+        .await;
+    assert!(
+        roster.contains("Check the tags: tags are at most 32 characters."),
+        "{roster}"
+    );
+    assert!(
+        roster
+            .contains("autocomplete=\"off\" aria-invalid=\"true\" aria-describedby=\"add-error\">"),
+        "the tags field this time: {roster}"
+    );
 
     let r = app.add(&squad, "A-Thornwood", "").await;
     assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY);

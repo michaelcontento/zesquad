@@ -237,10 +237,9 @@ fieldset.plain { border: 0; margin: 0; padding: 0; }
 /* The line above the roster: what's in it, and how it's sorted. */
 .overview { margin: .25rem 0 .75rem; font-size: .9rem; color: var(--muted); }
 .overview .summary { margin: 0; flex-basis: 16rem; }
-.sorts { display: flex; flex-wrap: wrap; gap: .15rem .6rem; align-items: baseline; }
-.sorts a { color: var(--muted); text-decoration: none; }
-.sorts a:hover { color: var(--text); text-decoration: underline; }
-.sorts a[aria-current] { color: var(--accent); font-weight: 600; }
+/* While a roster form is sending, its button is off and it dims a little. */
+form.htmx-request { opacity: .6; transition: opacity .15s; }
+form.htmx-request button { cursor: progress; }
 
 /* The roster: one row a character, in one panel. The portrait is framed in the class colour,
    like the game frames an item in its quality; the rest of a character is behind Details. */
@@ -668,7 +667,8 @@ img.icon { display: block; object-fit: cover; }
   /* The item names stick while the prices scroll; keep them narrow. */
   .prices tbody th { min-width: 7rem; max-width: 9rem; }
   .squad-name { font-size: 1.25rem; }
-  /* Phones: buttons that are easier to hit with a thumb. */
+  /* Phones: filters and sorts that are easier to hit with a thumb. */
+  .filters .chip, .segmented .segment { min-height: 2.5rem; display: inline-flex; align-items: center; }
   .chip { padding: .25rem .65rem; }
   .chip .x { padding: 0 .3rem; margin-right: -.3rem; font-size: 1.05rem; line-height: 1; }
   .actions button.quiet { padding: .4rem .8rem; }

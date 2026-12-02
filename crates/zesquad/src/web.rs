@@ -1784,6 +1784,8 @@ async fn rename(
 #[derive(Default)]
 pub struct Outcome {
     pub error: Option<String>,
+    /// Which of the add form's fields the error is about: `character` or `tags`.
+    pub error_on: &'static str,
     /// What went wrong on one character's row, shown there.
     pub row_error: Option<RowError>,
     /// The character just added, to say so by the form.
@@ -2036,8 +2038,18 @@ async fn add_character(
     let parsed = form
         .character
         .parse::<CharacterName>()
-        .map_err(|e| e.to_string())
-        .and_then(|c| Ok((c, parse_tags(&form.tags).map_err(|e| e.to_string())?)));
+        .map_err(|e| {
+            (
+                "character",
+                format!("Check “{}”: {e}.", form.character.trim()),
+            )
+        })
+        .and_then(|c| {
+            Ok((
+                c,
+                parse_tags(&form.tags).map_err(|e| ("tags", format!("Check the tags: {e}.")))?,
+            ))
+        });
     let error = match parsed {
         Ok((character, tags)) => {
             // With Armory lookups on, the sync posts the join once it knows who it is.
@@ -2062,7 +2074,10 @@ async fn add_character(
                 }
                 None
             } else {
-                Some(format!("{character} is already in this squad"))
+                Some((
+                    "character",
+                    format!("{character} is already in this squad."),
+                ))
             }
         }
         Err(error) => Some(error),
@@ -2076,8 +2091,9 @@ async fn add_character(
                 .map(|c| format!("{} {}", c.name(), c.surname())),
             ..Outcome::default()
         },
-        Some(error) => Outcome {
+        Some((on, error)) => Outcome {
             error: Some(error),
+            error_on: on,
             character_input: form.character,
             tags_input: form.tags,
             ..Outcome::default()

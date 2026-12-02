@@ -39,7 +39,7 @@
     <span class="chip tag{{ c.paint.class() }}" style="{{ c.paint.style() }}">{{ c.tag.label }}</span>
     {% else %}
     <form method="post" action="{{ base }}/characters/{{ m.id }}/tags/{{ key }}/delete" class="chip tag{{ c.paint.class() }}" style="{{ c.paint.style() }}"
-      hx-post="{{ base }}/characters/{{ m.id }}/tags/{{ key }}/delete" hx-target="#roster" hx-swap="outerHTML">
+      hx-post="{{ base }}/characters/{{ m.id }}/tags/{{ key }}/delete" hx-target="#roster" hx-swap="outerHTML" hx-disabled-elt="find button">
       <input type="hidden" name="filter" value="{{ roster.filter_value() }}"><input type="hidden" name="sort" value="{{ roster.sort_value() }}">
       <a href="{{ roster.tag_link(c.tag.key) }}">{{ c.tag.label }}</a>
       <button type="submit" class="x" aria-label="Remove tag {{ c.tag.label }}">×</button>
@@ -95,7 +95,7 @@
       {%- if m.unresolved() %}
       {%- let name_error = roster.field_error(*m.id, "name") %}
       <form method="post" action="{{ base }}/characters/{{ m.id }}/name" class="fix-name row"
-        hx-post="{{ base }}/characters/{{ m.id }}/name" hx-target="#roster" hx-swap="outerHTML">
+        hx-post="{{ base }}/characters/{{ m.id }}/name" hx-target="#roster" hx-swap="outerHTML" hx-disabled-elt="find button">
         <input type="hidden" name="filter" value="{{ roster.filter_value() }}"><input type="hidden" name="sort" value="{{ roster.sort_value() }}">
         <label class="grow"><span class="fix-label">Fix the name; the tags stay</span>
           <input name="character" placeholder="Name-Surname" autocomplete="off" required
@@ -122,13 +122,13 @@
         <div class="actions">
           {% if roster.armory_enabled %}
           <form method="post" action="{{ base }}/characters/{{ m.id }}/refresh"
-            hx-post="{{ base }}/characters/{{ m.id }}/refresh" hx-target="#roster" hx-swap="outerHTML">
+            hx-post="{{ base }}/characters/{{ m.id }}/refresh" hx-target="#roster" hx-swap="outerHTML" hx-disabled-elt="find button">
             <input type="hidden" name="filter" value="{{ roster.filter_value() }}"><input type="hidden" name="sort" value="{{ roster.sort_value() }}">
             <button type="submit" class="quiet" title="{% if let Some(c) = m.checked %}checked {{ c }}{% endif %}">Refresh</button>
           </form>
           {% endif %}
           <form method="post" action="{{ base }}/characters/{{ m.id }}/delete"
-            hx-post="{{ base }}/characters/{{ m.id }}/delete" hx-target="#roster" hx-swap="outerHTML"
+            hx-post="{{ base }}/characters/{{ m.id }}/delete" hx-target="#roster" hx-swap="outerHTML" hx-disabled-elt="find button"
             hx-confirm="Remove {{ m.name }} {{ m.surname }} from the squad?">
             <input type="hidden" name="filter" value="{{ roster.filter_value() }}"><input type="hidden" name="sort" value="{{ roster.sort_value() }}">
             <button type="submit" class="quiet danger">Remove</button>
