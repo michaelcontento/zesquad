@@ -1870,8 +1870,8 @@ async fn looks_are_links_a_script_opens_bigger() {
     ));
     app.post(&format!("{squad}/characters/{member}/refresh"), &[])
         .await;
-    app.wait_for(&squad, "Level 27").await;
-    let (_, two) = app.get(&path).await;
+    // The render is kept a moment after the level is stored: wait for the strip itself.
+    let two = app.wait_for(&path, ">Looks<").await;
     // Without script, each look is a link to its picture; the script reads the same link.
     let strip = two
         .split(">Looks<")
@@ -1927,7 +1927,8 @@ async fn a_squad_sees_nothing_from_before_it_added_a_character() {
     app.post(&format!("{first}/characters/{member}/refresh"), &[])
         .await;
     let page = app.wait_for(&first, "Level 27").await;
-    let (_, first_page) = app.get(&character_page(&page, 0)).await;
+    // The render is kept a moment after the level is stored.
+    let first_page = app.wait_for(&character_page(&page, 0), ">Looks<").await;
     assert!(first_page.contains("Reached level 27"), "{first_page}");
     assert!(first_page.contains(">Looks<"), "{first_page}");
     // Newest first, like the history: the oldest look comes last in the strip.
