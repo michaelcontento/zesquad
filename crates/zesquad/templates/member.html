@@ -49,7 +49,10 @@
   </div>
   {%- endif %}
 
-  <p class="seen">{% if let Some(seen) = m.last_login %}played {{ seen }}{% endif %}</p>
+  <p class="seen">
+    {%- if let Some(seen) = m.last_login %}<span>played {{ seen }}</span>{% endif %}
+    {%- if m.has_profile %}{% if let Some(checked) = m.checked %}<span class="checked" title="When the Armory last answered; Battle.net updates a character when it logs out">updated {{ checked }}</span>{% endif %}{% endif -%}
+  </p>
 
   {%- let details = m.details_line() %}
   {% if roster.editable || m.has_details() || !details.is_empty() || m.armory_link.is_some() %}

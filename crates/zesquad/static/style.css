@@ -296,6 +296,9 @@ fieldset.plain { border: 0; margin: 0; padding: 0; }
 .tags { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; justify-content: flex-end; }
 .member .tags { grid-column: 3; }
 .seen { grid-column: 4; margin: 0; color: var(--muted); font-size: .85rem; text-align: right; white-space: nowrap; }
+.seen span { display: block; }
+/* When the Armory last answered: quieter than when they played. */
+.seen .checked { font-size: .75rem; opacity: .85; }
 
 /* Details: the toggle sits at the row's end; what it opens spans the row below. */
 .member > .more { grid-column: 1 / -1; }
@@ -645,6 +648,8 @@ img.icon { display: block; object-fit: cover; }
 @media (max-width: 40rem) {
   .member { grid-template-columns: 2.5rem minmax(0, 1fr); row-gap: .3rem; padding-right: 5.5rem; }
   .member .tags, .member .seen { grid-column: 2; justify-content: flex-start; text-align: left; }
+  .seen span { display: inline; }
+  .seen span + .checked::before { content: " · "; }
   .more-body { padding-left: 0; }
   .filter-groups > div { grid-template-columns: 1fr; gap: .2rem; }
 }

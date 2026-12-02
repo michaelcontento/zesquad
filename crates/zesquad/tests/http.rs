@@ -1321,6 +1321,8 @@ async fn added_characters_get_their_armory_details() {
         "&lt;Order of the Lantern&gt;</a>",
         "Talents Combat 17 / Assassination 5",
         ">Gear, professions and history<span aria-hidden=\"true\"> →</span></a>",
+        // When the Armory last answered, beside when it last played.
+        ">updated just now</span>",
         "https://render.worldofwarcraft.com/forever-eu/character/1-avatar.jpg",
         "class-rogue",
         "href=\"https://worldofwarcraft.blizzard.com/en-gb/forever/eu/armory/character/aldric-thornwood\"",
