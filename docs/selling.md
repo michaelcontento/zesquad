@@ -57,7 +57,8 @@ shows. Each step says how long buyers take to reach it and which pick joins it.
   in the buying order stayed up untouched (buying couldn't have reached it), but cancelling the
   first in line still looks like a sale, so busy items read somewhat high. Before 2026-11-30
   every cancel counted; those figures were dropped.
-- **Gear isn't bought cheapest first.** Buyers pick a piece, its stats and level, so the ladder
-  is a guide and the waits are rough.
+- **Gear isn't bought cheapest first.** Buyers pick a piece, its stats and level, and its
+  estimated sales count every cancel, so none of this holds for it: an item on sale from the
+  items dump gets no panel.
 - **Deposits and the house's cut aren't counted.** Their rules on Forever aren't verified.
 - **The house's dump is up to an hour old**, and the page says when it was made.

@@ -2707,7 +2707,7 @@ struct ItemPage {
     /// What the chart covers, for people.
     span: String,
     /// What to list it at, from what's on sale now and how it sells.
-    selling: Option<Selling>,
+    selling: Listed,
     /// What crafting it costs, when its recipe is one priced.
     crafting: Option<Crafting>,
     /// Its hours of the day over the snapshots kept.
@@ -2784,6 +2784,29 @@ struct ItemChart {
     label_x: f64,
     /// Each candle's tooltip, in the bars' order.
     tips: Vec<String>,
+}
+
+/// The listing panel, for what's on sale now.
+enum Listed {
+    Priced(Selling),
+    /// Not on sale in the house, or its dump can't be read: nothing to price against.
+    NotOnSale,
+    /// Gear, from the items dump: buyers pick those one by one, not cheapest first as the
+    /// pricing reasons, so the panel is left out.
+    Gear,
+}
+
+impl Listed {
+    fn shown(&self) -> bool {
+        !matches!(self, Self::Gear)
+    }
+
+    fn priced(&self) -> Option<&Selling> {
+        match self {
+            Self::Priced(s) => Some(s),
+            Self::NotOnSale | Self::Gear => None,
+        }
+    }
 }
 
 /// What to list an item at ([`zesquad_core::pricing`]): the three prices, and the cheapest of
@@ -3196,7 +3219,7 @@ async fn item_hours_and_selling(
     vendor: Option<u64>,
     zone: &Zone,
     now: i64,
-) -> Result<(Option<HoursChart>, Option<Selling>)> {
+) -> Result<(Option<HoursChart>, Listed)> {
     // Half a day before too, if still kept, so the first hours can be measured.
     let kept = now - HOURS_DAYS * auctions::DAY;
     let (points, compared) = db::item_hours(
@@ -3425,8 +3448,7 @@ fn item_chart(candles: &[candles::Candle], res: candles::Resolution) -> Option<I
 
 /// The selling panel for `item`: its auctions in the house's latest dump (`listed`, as kept to
 /// estimate sales), how many it sold over the `compared` snapshots, how far buying reached
-/// (`reach`, per comparison) and what a vendor pays. `None` when the dump can't be read or the
-/// item isn't on sale.
+/// (`reach`, per comparison) and what a vendor pays. Priced only for commodities.
 fn selling(
     item: u32,
     listed: Option<(i64, Vec<u8>)>,
@@ -3434,19 +3456,26 @@ fn selling(
     mut reach: Vec<u64>,
     vendor: Option<u64>,
     now: i64,
-) -> Option<Selling> {
-    let (taken, packed) = listed?;
-    let listings = zstd::stream::decode_all(packed.as_slice())
+) -> Listed {
+    let Some((taken, packed)) = listed else {
+        return Listed::NotOnSale;
+    };
+    let Some(listings) = zstd::stream::decode_all(packed.as_slice())
         .ok()
-        .and_then(|bytes| sales::decode(&bytes).ok())?;
+        .and_then(|bytes| sales::decode(&bytes).ok())
+    else {
+        return Listed::NotOnSale;
+    };
+    let mine: Vec<&sales::Listing> = listings.iter().filter(|l| l.item == item).collect();
+    if mine.iter().any(|l| !l.commodity) {
+        return Listed::Gear;
+    }
     let steps = pricing::ladder(
-        listings
-            .iter()
-            .filter(|l| l.item == item)
+        mine.iter()
             .filter_map(|l| Some((l.unit_price?, l.quantity))),
     );
     if steps.is_empty() {
-        return None;
+        return Listed::NotOnSale;
     }
     let seconds: i64 = compared.iter().map(|c| c.seconds).sum();
     let sold: u64 = compared.iter().map(|c| c.sold).sum();
@@ -3502,7 +3531,7 @@ fn selling(
             }
         })
         .collect();
-    Some(Selling {
+    Listed::Priced(Selling {
         picks: picks
             .into_iter()
             .map(|p| Pick {

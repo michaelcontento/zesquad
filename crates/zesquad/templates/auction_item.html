@@ -167,9 +167,10 @@
   {%- endif %}
 </section>
 
+{%- if selling.shown() %}
 <section class="panel selling">
   <h2>Listing it</h2>
-  {%- if let Some(sl) = selling %}
+  {%- if let Some(sl) = selling.priced() %}
   {%- if sl.picks.is_empty() %}
   <p class="empty">Everything on sale is dearer than buyers have paid in most hours, so there's no price to suggest.</p>
   {%- else %}
@@ -207,6 +208,7 @@
   <p class="empty">Not on sale in this house now, so nothing to price against.</p>
   {%- endif %}
 </section>
+{%- endif %}
 
 {%- if let Some(c) = crafting %}
 <section class="panel crafting">

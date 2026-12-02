@@ -4811,6 +4811,35 @@ async fn nothing_is_suggested_when_everything_on_sale_is_dearer_than_buyers_pay(
 }
 
 #[tokio::test]
+async fn gear_gets_no_listing_panel() {
+    use zesquad_core::sales::{Listing, TimeLeft};
+    let app = app_with_auctions(true, None, true).await;
+    app.wait_for("/auctions", "1 in neither, 5 with icons.")
+        .await;
+    let db = app.db().await;
+    let item = 424_244;
+    // Three of it in the items dump: buyers pick those by their stats, not cheapest first.
+    let listings: Vec<Listing> = (0..3)
+        .map(|i| Listing {
+            id: i + 1,
+            item,
+            quantity: 1,
+            unit_price: Some(5_000 + i),
+            time_left: TimeLeft::Long,
+            commodity: false,
+        })
+        .collect();
+    list_for_selling(&db, item, "Made-up Gear Item", &listings, 5_000).await;
+
+    let (status, page) = app
+        .get(&format!("/auctions/items/{item}?region=eu&house=110"))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(page.contains("<h2>Time of day</h2>"), "{page}");
+    assert!(!page.contains("<h2>Listing it</h2>"), "{page}");
+}
+
+#[tokio::test]
 async fn a_crafted_items_page_prices_its_reagents() {
     use zesquad::db;
     let app = app_with_auctions(true, None, true).await;
