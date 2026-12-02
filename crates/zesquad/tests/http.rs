@@ -55,6 +55,8 @@ struct Fake {
     discord: Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>,
     /// The picture uploaded with each of those messages, if any.
     discord_pictures: Arc<std::sync::Mutex<Vec<Option<Vec<u8>>>>>,
+    /// The known character is a hunter, with the fixture's pets.
+    hunter: Arc<AtomicBool>,
     /// Character renders answer 404.
     renders_down: Arc<AtomicBool>,
     /// The character render is another picture (`fixtures/render-2.png`).
@@ -457,10 +459,11 @@ fn fake_character(
     let Some((&key, path)) = segments.split_first() else {
         return not_found;
     };
-    // No hunter pets: the fixture character is a rogue.
+    // No hunter pets unless the fixture character is made a hunter.
+    let hunter = fake.hunter.load(Ordering::SeqCst);
     let Some(endpoint) = Endpoint::ALL
         .into_iter()
-        .find(|e| e.path() == path && *e != Endpoint::HunterPets)
+        .find(|e| e.path() == path && (hunter || *e != Endpoint::HunterPets))
     else {
         return not_found;
     };
@@ -479,6 +482,9 @@ fn fake_character(
             let level = fake.level.load(Ordering::SeqCst);
             if level > 0 {
                 doc["level"] = level.into();
+            }
+            if hunter {
+                doc["character_class"] = serde_json::json!({"name": "Hunter", "id": 3});
             }
         }
         Endpoint::Equipment => {
@@ -1798,6 +1804,21 @@ async fn a_character_the_armory_does_not_know_says_so_on_its_page() {
     assert!(
         !character.contains("since-figures"),
         "nothing to sum up: {character}"
+    );
+}
+
+#[tokio::test]
+async fn a_hunters_page_shows_its_pets() {
+    let app = app(true).await;
+    app.fake.hunter.store(true, Ordering::SeqCst);
+    let squad = app.squad("Raiders").await;
+    app.add(&squad, "Aldric-Thornwood", "").await;
+    let page = app.wait_for(&squad, "Hunter").await;
+    let (_, character) = app.get(&character_page(&page, 0)).await;
+    assert!(character.contains("<h2>Pets</h2>"), "{character}");
+    assert!(
+        character.contains("Biscuit (Plainstrider), level 24 · active"),
+        "{character}"
     );
 }
 

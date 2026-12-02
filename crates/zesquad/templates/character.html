@@ -131,6 +131,14 @@
     <p class="hint">Bars run to 300; the light part is what the rank allows.</p>
   </section>
   {% endif %}
+  {% if !p.pets.is_empty() %}
+  <section class="panel pets">
+    <h2>Pets</h2>
+    <ul class="plain">
+      {% for pet in p.pets %}<li>{{ pet.name }}{% if let Some(c) = pet.creature %} ({{ c }}){% endif %}{% if let Some(l) = pet.level %}, level {{ l }}{% endif %}{% if pet.active %} · active{% endif %}</li>{% endfor %}
+    </ul>
+  </section>
+  {% endif %}
   {% if !talents.is_empty() %}
   <section class="panel talents class-{{ m.class_key }}">
     <h2>Talents</h2>
