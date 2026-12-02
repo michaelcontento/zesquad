@@ -21,7 +21,7 @@
   <p class="hint">Ask a member for the invite link to edit.</p>
   {%- endif %}
   {% if let Some(error) = roster.form.error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
-  {% if let Some(who) = roster.form.added %}<p class="notice" role="status">Added {{ who }}.{% if roster.armory_enabled %} Looking them up on the Armory: they stay at the top until it answers.{% endif %}</p>{% endif %}
+  {% if let Some(who) = roster.form.added %}<p class="notice" role="status">Added {{ who }}.{% if roster.armory_enabled %} Looking them up on the Armory.{% endif %}</p>{% endif %}
   {% if !roster.armory_enabled %}<p class="hint">Armory lookups are off on this server, so only names and tags are shown.</p>{% endif %}
 
   {% if !roster.tags.is_empty() %}

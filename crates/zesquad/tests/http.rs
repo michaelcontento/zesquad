@@ -2187,10 +2187,10 @@ async fn the_roster_sorts_and_sums_up() {
     app.wait_for(&squad, "Night Elf").await;
     app.wait_for(&squad, "Not on the Armory").await;
 
-    // By level unless asked otherwise, but characters the Armory doesn't know come first, so
-    // a misspelled one is seen; among them, the same order.
+    // By level unless asked otherwise; characters the Armory doesn't know go last, whatever
+    // the sort, and among them the same order.
     let (_, page) = app.get(&squad).await;
-    assert_eq!(member_names(&page), ["Bryn", "Zora", "Aldric"], "{page}");
+    assert_eq!(member_names(&page), ["Aldric", "Bryn", "Zora"], "{page}");
     assert!(page.contains("aria-current=\"true\">level<"), "{page}");
     assert!(!page.contains(">added<"), "{page}");
     assert!(
@@ -2198,7 +2198,7 @@ async fn the_roster_sorts_and_sums_up() {
         "{page}"
     );
     let (_, page) = app.get(&format!("{squad}?sort=name")).await;
-    assert_eq!(member_names(&page), ["Bryn", "Zora", "Aldric"]);
+    assert_eq!(member_names(&page), ["Aldric", "Bryn", "Zora"]);
     let (_, page) = app.get(&format!("{squad}?sort=last-played")).await;
     assert!(
         page.contains("aria-current=\"true\">last played<"),
@@ -2209,12 +2209,12 @@ async fn the_roster_sorts_and_sums_up() {
     for old in ["nonsense", "added", "item-level"] {
         let (status, page) = app.get(&format!("{squad}?sort={old}")).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(member_names(&page), ["Bryn", "Zora", "Aldric"]);
+        assert_eq!(member_names(&page), ["Aldric", "Bryn", "Zora"]);
     }
 
     // Filter and sort together: the summary counts what's shown, links keep both.
     let (_, page) = app.get(&format!("{squad}?tag=raid&sort=name")).await;
-    assert_eq!(member_names(&page), ["Zora", "Aldric"]);
+    assert_eq!(member_names(&page), ["Aldric", "Zora"]);
     assert!(page.contains("2 of 3 characters"), "{page}");
     assert!(
         page.contains(&format!("href=\"{squad}?sort=name\"")),
@@ -2241,8 +2241,21 @@ async fn the_roster_sorts_and_sums_up() {
             &[("tags", "alt"), view[0], view[1]],
         )
         .await;
-    assert_eq!(member_names(&roster), ["Zora", "Aldric"]);
+    assert_eq!(member_names(&roster), ["Aldric", "Zora"]);
     assert!(roster.contains("name=\"sort\" value=\"name\""), "{roster}");
+}
+
+#[tokio::test]
+async fn characters_the_armory_does_not_know_go_last() {
+    let app = app(true).await;
+    let squad = app.squad("Raiders").await;
+    app.add(&squad, "Abel-Unknown", "").await;
+    app.add(&squad, "Aldric-Thornwood", "").await;
+    app.wait_for(&squad, "Night Elf").await;
+    app.wait_for(&squad, "Not on the Armory").await;
+    // Even sorted by name, where Abel would come first.
+    let (_, page) = app.get(&format!("{squad}?sort=name")).await;
+    assert_eq!(member_names(&page), ["Aldric", "Abel"], "{page}");
 }
 
 #[tokio::test]

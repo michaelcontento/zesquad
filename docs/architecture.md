@@ -342,9 +342,9 @@ the typed tags first and folds the automatic ones away below them, grouped by wh
 
 The roster can be sorted (`?sort=` level, name or last played; `zesquad_core::roster`) after
 filtering: numbers highest first, characters without one last, ties by name. Characters the
-Armory hasn't answered for (pending, not found, failed before ever answering) come before the
-rest, in that order among themselves, so a new or misspelled one is in sight; adding one says
-so by the form, through htmx.
+Armory hasn't answered for (pending, not found, failed before ever answering) go after the
+rest, in that order among themselves: mostly alts it hasn't published yet. Adding one says so
+by the form, through htmx.
 
 Each row says how many levels the character gained in the last week (`web::CHANGES_DAYS`),
 counted from the last summary snapshot before then, or the first after the squad added it if

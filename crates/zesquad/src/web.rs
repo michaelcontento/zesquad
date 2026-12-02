@@ -1685,8 +1685,8 @@ async fn build_roster(
         .map(|(added, m)| (m.sort_entry(added), m))
         .collect();
     entries.sort_by(|(a, _), (b, _)| sort.compare(a, b));
-    // Characters the Armory hasn't answered for come first, so a new or mistyped one is seen.
-    entries.sort_by_key(|(_, m)| !m.unresolved());
+    // Characters the Armory hasn't answered for go last: mostly alts it hasn't published yet.
+    entries.sort_by_key(|(_, m)| m.unresolved());
     let members: Vec<MemberView> = entries.into_iter().map(|(_, m)| m).collect();
     Ok(Roster {
         squad_id: squad_id.to_owned(),
