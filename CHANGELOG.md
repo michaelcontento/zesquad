@@ -2,6 +2,21 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.12.02.3
+
+### Features
+
+- **web**: Say how fresh each character on a squad is ([10e9c95](https://github.com/tinnet/zesquad/commit/10e9c9594c2cc0424264cfa06d8d1f3bc4462807))
+- **web**: Put a squad's characters before its share link and add form ([2cc45ab](https://github.com/tinnet/zesquad/commit/2cc45ab3100de3e9bd903cab484bf79a0a5b7fa7))
+
+### Fixes
+
+- **web**: Show a hunter's pets on its character page ([6c5ed65](https://github.com/tinnet/zesquad/commit/6c5ed65cd457d8fcfdc7bbbb6fb050f7135d67bd))
+- **web**: Keep a character's Details open while the squad updates ([c03528c](https://github.com/tinnet/zesquad/commit/c03528c6c68cbc2e1c41a499943e8f1242d216e0))
+- **web**: Explain a bad tag on its row, and let a misspelled name be fixed ([8939d59](https://github.com/tinnet/zesquad/commit/8939d596505a9b388d80abb8674824e21b0de050))
+- **web**: Clearer squad forms: errors by their field, buttons off while sending ([2e2b76e](https://github.com/tinnet/zesquad/commit/2e2b76e0986cdbacca5fbda290d96d02a233a650))
+- **web**: Character page details: copy link, empty slots on phones, history by day ([ecec20b](https://github.com/tinnet/zesquad/commit/ecec20b71a74d47fa374bd37e0f7f619ba8a19f4))
+
 ## 2026.12.02.2
 
 ### Features
