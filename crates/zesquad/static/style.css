@@ -18,6 +18,10 @@
   /* Class colours, darkened where the game's own would vanish on a light background. */
   --warrior: #a6794a; --paladin: #d0679a; --hunter: #5f8f2e; --rogue: #b39b00; --priest: #8a8a8a;
   --shaman: #0070dd; --mage: #1a9cc2; --warlock: #6566c9; --druid: #d96500;
+  /* The same, darker still where a class name is written in it: 4.5:1 on the card. */
+  --warrior-text: #946c42; --paladin-text: #c54483; --hunter-text: #558029; --rogue-text: #857300;
+  --priest-text: #747474; --shaman-text: var(--shaman); --mage-text: #157f9e;
+  --warlock-text: var(--warlock); --druid-text: #bd5800;
   /* Item quality */
   --q-poor: #8a8a8a; --q-common: var(--text); --q-uncommon: #1a8c00; --q-rare: #0062c4;
   --q-epic: #8a2fd0; --q-legendary: #c96500;
@@ -41,6 +45,10 @@
     --horde: #f07a6c;
     --warrior: #c69b6d; --paladin: #f48cba; --hunter: #aad372; --rogue: #fff468; --priest: #ffffff;
     --shaman: #3a9bff; --mage: #3fc7eb; --warlock: #8788ee; --druid: #ff7c0a;
+    /* The game's own colours read on the dark card as they are. */
+    --warrior-text: var(--warrior); --paladin-text: var(--paladin); --hunter-text: var(--hunter);
+    --rogue-text: var(--rogue); --priest-text: var(--priest); --shaman-text: var(--shaman);
+    --mage-text: var(--mage); --warlock-text: var(--warlock); --druid-text: var(--druid);
     --q-poor: #9d9d9d; --q-uncommon: #1eff00; --q-rare: #3a9bff; --q-epic: #b65cff; --q-legendary: #ff8000;
   }
 }
@@ -157,11 +165,27 @@ fieldset.plain { border: 0; margin: 0; padding: 0; }
 .settings p { margin: .5rem 0; }
 .settings .danger-zone { color: var(--danger); }
 .settings .members-list { padding-left: 0; }
+.settings h3 { font-size: .9rem; margin: 1rem 0 .35rem; color: var(--muted); }
+.tag-colours .hint { margin-bottom: 0; }
 .members-list li { padding: .25rem 0; }
 
 .add { margin: 1rem 0 .5rem; }
 
 .filters { display: flex; flex-wrap: wrap; gap: .4rem; margin: 1rem 0; }
+/* The squad's filter: its own tags in a row, the Armory's grouped and folded away below. */
+#roster .filters { display: grid; gap: .5rem; }
+.filter-row { display: flex; gap: .4rem 1rem; align-items: baseline; justify-content: space-between; }
+.filter-tags { display: flex; flex-wrap: wrap; gap: .4rem; }
+.colours-link { flex: none; font-size: .85rem; color: var(--muted); }
+.colours-link:hover { color: var(--text); }
+.more-filters > summary { font-size: .85rem; }
+.filter-groups { display: grid; gap: .4rem; margin: .5rem 0 0; }
+.filter-groups > div { display: grid; grid-template-columns: 6.5rem 1fr; gap: .5rem; align-items: baseline; }
+.filter-groups dt {
+  color: var(--muted); font-size: .75rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+}
+.filter-groups dd { margin: 0; display: flex; flex-wrap: wrap; gap: .35rem; }
+.notice { color: var(--muted); font-size: .9rem; margin: .25rem 0 0; }
 .chip {
   display: inline-flex; align-items: center; gap: .25rem;
   padding: .15rem .6rem; border-radius: 999px; border: 1px solid var(--line);
@@ -198,9 +222,14 @@ fieldset.plain { border: 0; margin: 0; padding: 0; }
 .chip.coloured .x:hover { color: inherit; opacity: 1; }
 .chip.coloured.on { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
 
-.colours { margin: -.5rem 0 1rem; }
-.colour-list { list-style: none; padding: 0; margin: .5rem 0 0; display: grid; gap: .35rem; }
-.colour-list form { gap: .4rem; }
+/* Tag colours on the settings page: aligned columns of picker, chip and buttons. */
+.colour-list, .plain.colour-list {
+  list-style: none; padding: 0; margin: .25rem 0 0;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: .35rem 1.5rem;
+}
+.colour-list form { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: .5rem; align-items: center; margin: 0; }
+.colour-list .chip { justify-self: start; }
+.colour-list button.quiet { font-size: .85rem; padding: .2rem .6rem; }
 .colour-list input[type=color] { width: 2.25rem; height: 1.75rem; padding: .1rem; flex: none; cursor: pointer; }
 
 /* The line above the roster: what's in it, and how it's sorted. */
@@ -211,32 +240,79 @@ fieldset.plain { border: 0; margin: 0; padding: 0; }
 .sorts a:hover { color: var(--text); text-decoration: underline; }
 .sorts a[aria-current] { color: var(--accent); font-weight: 600; }
 
-.members { list-style: none; padding: 0; margin: 0; display: grid; gap: .75rem; }
-.member {
-  background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--class, var(--line));
-  border-radius: .6rem; padding: .9rem 1rem;
-  display: grid; gap: .5rem;
+/* The roster: one row a character, in one panel. The portrait is framed in the class colour,
+   like the game frames an item in its quality; the rest of a character is behind Details. */
+.members {
+  list-style: none; padding: 0; margin: 0;
+  background: var(--card); border: 1px solid var(--line); border-radius: .6rem;
 }
-.who { display: flex; gap: .8rem; align-items: flex-start; }
-.avatar { width: 56px; height: 56px; border-radius: .5rem; flex: none; object-fit: cover; background: var(--line); }
-.name { margin: 0; font-size: 1.15rem; }
+.member {
+  position: relative;
+  display: grid; grid-template-columns: 2.5rem minmax(0, 1fr) auto 8.5rem; column-gap: .85rem;
+  align-items: center; padding: .6rem 6rem .6rem .75rem;
+}
+.member + .member { border-top: 1px solid var(--line); }
+.portrait {
+  width: 2.5rem; height: 2.5rem; box-sizing: border-box; overflow: hidden; align-self: start;
+  border: 2px solid var(--class, var(--line)); border-radius: .45rem;
+  background: color-mix(in srgb, var(--class, var(--line)) 14%, var(--card));
+}
+.portrait img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.member.unresolved .portrait { border-style: dashed; border-color: var(--muted); background: transparent; }
+.who { min-width: 0; }
+/* The name, then the guild the way the game's nameplates show it; a long guild is cut short. */
+.title-line { display: flex; align-items: baseline; gap: .5rem; min-width: 0; }
+.title-line .name { flex: none; max-width: 100%; }
+.title-line .guild {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--muted); font-size: .88rem; text-decoration: none;
+}
+.title-line a.guild:hover { color: var(--text); text-decoration: underline; }
+.name { margin: 0; font-size: 1rem; line-height: 1.3; }
 .name a { color: inherit; text-decoration: none; }
 .name a:hover { text-decoration: underline; }
 .surname { font-weight: 500; }
 .line { margin: 0; }
 .line.sub { color: var(--muted); font-size: .9rem; }
-.class { font-weight: 600; color: var(--class, inherit); }
+.member .line { font-size: .88rem; line-height: 1.35; }
+.member .line.status { color: var(--muted); }
+.member .level { font-variant-numeric: tabular-nums; }
+.gain { margin-left: .35rem; color: var(--up); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.class { font-weight: 600; color: var(--class-text, var(--class, inherit)); }
+/* Words on a character's line that filter the roster by them. */
+.line a.word, .line a.faction { color: inherit; text-decoration: none; }
+.line a.class { color: var(--class-text, var(--class, inherit)); }
+.line a.word:hover, .line a.faction:hover { text-decoration: underline; text-underline-offset: .15em; }
 .faction { font-size: .75rem; text-transform: uppercase; letter-spacing: .05em; margin-left: .25rem; }
-.faction.alliance { color: var(--alliance); }
-.faction.horde { color: var(--horde); }
+.faction.alliance, .line a.faction.alliance { color: var(--alliance); }
+.faction.horde, .line a.faction.horde { color: var(--horde); }
 .ruleset {
   font-size: .7rem; text-transform: uppercase; letter-spacing: .05em; margin-left: .25rem;
   color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 0 .45rem;
   white-space: nowrap;
 }
 
-.tags { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
-.add-tag input { width: 7rem; padding: .15rem .6rem; border-radius: 999px; font-size: .85rem; }
+.tags { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; justify-content: flex-end; }
+.member .tags { grid-column: 3; }
+.seen { grid-column: 4; margin: 0; color: var(--muted); font-size: .85rem; text-align: right; white-space: nowrap; }
+
+/* Details: the toggle sits at the row's end; what it opens spans the row below. */
+.member > .more { grid-column: 1 / -1; }
+.more > summary {
+  position: absolute; top: 1.05rem; right: .75rem;
+  list-style: none; font-size: .85rem; padding: .1rem .5rem; border-radius: .35rem;
+}
+.more > summary::-webkit-details-marker { display: none; }
+.more > summary::after {
+  content: ""; display: inline-block; width: .38em; height: .38em; margin-left: .45em; vertical-align: .2em;
+  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg);
+}
+.more[open] > summary::after { transform: rotate(-135deg); vertical-align: -.05em; }
+.more > summary:hover { color: var(--text); background: color-mix(in srgb, var(--line) 50%, transparent); }
+.more-body { padding: .5rem 0 .35rem 3.35rem; font-size: .9rem; }
+.more-body h3 { font-size: .9rem; }
+.manage { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; justify-content: space-between; margin-top: .75rem; }
+.add-tag input { width: 14rem; padding: .3rem .7rem; border-radius: 999px; font-size: .85rem; }
 
 .actions { display: flex; gap: .4rem; justify-content: flex-end; }
 
@@ -289,16 +365,16 @@ details h3 { font-size: .95rem; margin: .75rem 0 .25rem; }
 .spark circle { fill: var(--accent); stroke: var(--card); stroke-width: 1.5; }
 .prices .range, .prices .sold { font-size: .75rem; }
 
-/* Class accents: the member card's border and the class name. */
-.class-warrior { --class: var(--warrior); }
-.class-paladin { --class: var(--paladin); }
-.class-hunter { --class: var(--hunter); }
-.class-rogue { --class: var(--rogue); }
-.class-priest { --class: var(--priest); }
-.class-shaman { --class: var(--shaman); }
-.class-mage { --class: var(--mage); }
-.class-warlock { --class: var(--warlock); }
-.class-druid { --class: var(--druid); }
+/* Class accents: the portrait's frame and fills in --class, the class name in --class-text. */
+.class-warrior { --class: var(--warrior); --class-text: var(--warrior-text); }
+.class-paladin { --class: var(--paladin); --class-text: var(--paladin-text); }
+.class-hunter { --class: var(--hunter); --class-text: var(--hunter-text); }
+.class-rogue { --class: var(--rogue); --class-text: var(--rogue-text); }
+.class-priest { --class: var(--priest); --class-text: var(--priest-text); }
+.class-shaman { --class: var(--shaman); --class-text: var(--shaman-text); }
+.class-mage { --class: var(--mage); --class-text: var(--mage-text); }
+.class-warlock { --class: var(--warlock); --class-text: var(--warlock-text); }
+.class-druid { --class: var(--druid); --class-text: var(--druid-text); }
 
 /* Guild page: the roster as a table with a class stripe, the search above it, pages below. */
 .guild-search { margin: 1rem 0 0; }
@@ -485,6 +561,14 @@ h2.section { font-size: 1.1rem; margin: 1.5rem 0 .25rem; }
   .char-head { flex-wrap: wrap; }
 }
 
+/* Narrow: tags and when they last played go under the name. */
+@media (max-width: 40rem) {
+  .member { grid-template-columns: 2.5rem minmax(0, 1fr); row-gap: .3rem; padding-right: 5.5rem; }
+  .member .tags, .member .seen { grid-column: 2; justify-content: flex-start; text-align: left; }
+  .more-body { padding-left: 0; }
+  .filter-groups > div { grid-template-columns: 1fr; gap: .2rem; }
+}
+
 @media (max-width: 30rem) {
   /* Stacked, so the choices line up under each other. */
   .segmented-label { min-width: 4.5rem; }
@@ -492,11 +576,7 @@ h2.section { font-size: 1.1rem; margin: 1.5rem 0 .25rem; }
   /* The item names stick while the prices scroll; keep them narrow. */
   .prices tbody th { min-width: 7rem; max-width: 9rem; }
   .squad-name { font-size: 1.25rem; }
-  /* Phones: tighter cards, a smaller portrait so the text gets the width, and buttons that
-     are easier to hit with a thumb. */
-  .member { padding: .75rem .8rem; }
-  .avatar { width: 44px; height: 44px; }
-  .who { gap: .65rem; }
+  /* Phones: buttons that are easier to hit with a thumb. */
   .chip { padding: .25rem .65rem; }
   .chip .x { padding: 0 .3rem; margin-right: -.3rem; font-size: 1.05rem; line-height: 1; }
   .actions button.quiet { padding: .4rem .8rem; }

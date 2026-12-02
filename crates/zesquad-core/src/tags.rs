@@ -18,26 +18,71 @@ pub struct CharacterTag {
     pub auto: bool,
 }
 
+/// What an automatic tag says about a character, for grouping them apart from typed ones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TagGroup {
+    Class,
+    Spec,
+    Race,
+    Faction,
+    Profession,
+}
+
+impl TagGroup {
+    pub const ALL: [Self; 5] = [
+        Self::Class,
+        Self::Spec,
+        Self::Race,
+        Self::Faction,
+        Self::Profession,
+    ];
+
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Class => "Class",
+            Self::Spec => "Spec",
+            Self::Race => "Race",
+            Self::Faction => "Faction",
+            Self::Profession => "Profession",
+        }
+    }
+}
+
 /// The tags a character's Armory data gives it: class, main spec, race, faction, then
 /// professions as the Armory lists them. Repeats and names too long for a tag are left out.
 #[must_use]
 pub fn auto_tags(profile: &Profile) -> Vec<Tag> {
+    auto_tag_groups(profile)
+        .into_iter()
+        .map(|(_, tag)| tag)
+        .collect()
+}
+
+/// [`auto_tags`], each with what it says about the character.
+#[must_use]
+pub fn auto_tag_groups(profile: &Profile) -> Vec<(TagGroup, Tag)> {
     let faction = profile.faction.as_deref().map(title_case);
     let candidates = [
-        profile.class.as_deref(),
-        main_spec(&profile.talents),
-        profile.race.as_deref(),
-        faction.as_deref(),
+        (TagGroup::Class, profile.class.as_deref()),
+        (TagGroup::Spec, main_spec(&profile.talents)),
+        (TagGroup::Race, profile.race.as_deref()),
+        (TagGroup::Faction, faction.as_deref()),
     ]
     .into_iter()
-    .flatten()
-    .chain(profile.professions.iter().map(|p| p.name.as_str()));
-    let mut tags: Vec<Tag> = Vec::new();
-    for name in candidates {
+    .filter_map(|(group, name)| Some((group, name?)))
+    .chain(
+        profile
+            .professions
+            .iter()
+            .map(|p| (TagGroup::Profession, p.name.as_str())),
+    );
+    let mut tags: Vec<(TagGroup, Tag)> = Vec::new();
+    for (group, name) in candidates {
         if let Ok(Some(tag)) = Tag::new(name)
-            && !tags.contains(&tag)
+            && !tags.iter().any(|(_, t)| *t == tag)
         {
-            tags.push(tag);
+            tags.push((group, tag));
         }
     }
     tags
@@ -206,6 +251,34 @@ mod tests {
                 "Cooking"
             ]
         );
+        let groups: Vec<TagGroup> = auto_tag_groups(&profile)
+            .into_iter()
+            .map(|(group, _)| group)
+            .collect();
+        assert_eq!(
+            groups,
+            [
+                TagGroup::Class,
+                TagGroup::Spec,
+                TagGroup::Race,
+                TagGroup::Faction,
+                TagGroup::Profession,
+                TagGroup::Profession
+            ]
+        );
+    }
+
+    #[test]
+    fn a_repeated_auto_tag_keeps_its_first_group() {
+        // A spec named like the class is the class's tag, once.
+        let profile = Profile {
+            class: Some("Druid".into()),
+            talents: vec![("Druid".into(), 5)],
+            ..Profile::default()
+        };
+        let tags = auto_tag_groups(&profile);
+        assert_eq!(tags.len(), 1);
+        assert_eq!(tags[0].0, TagGroup::Class);
     }
 
     #[test]

@@ -1312,7 +1312,8 @@ async fn added_characters_get_their_armory_details() {
         "Level 26",
         "Rogue",
         "<span class=\"ruleset\" title=\"Ruleset\">Normal</span>",
-        "&lt;Order of the Lantern&gt;</a> · Combat 17 / Assassination 5",
+        "&lt;Order of the Lantern&gt;</a>",
+        "Talents Combat 17 / Assassination 5",
         "href=\"https://www.wowhead.com/forever/item=7997\" target=\"_blank\" rel=\"external noopener\" title=\"On Wowhead\">Red Defias Mask</a>",
         "Skinning 158/225",
         "https://render.worldofwarcraft.com/forever-eu/character/1-avatar.jpg",
@@ -2099,22 +2100,19 @@ async fn polling_waits_while_someone_is_typing() {
         )
         .await;
     assert!(roster.contains("Looking up on the Armory"), "{roster}");
-    // The poll's filter skips a tick while an input is focused (a colour picker too) or a text
-    // input is not empty. Every text input needs a placeholder for `:placeholder-shown` to
-    // tell. An open colours panel doesn't stop it, or picking a colour would stop the polling.
+    // The poll's filter skips a tick while an input is focused or a text input is not empty.
+    // Every text input needs a placeholder for `:placeholder-shown` to tell.
     assert!(
         roster.contains(
             "hx-trigger=\"every 3s [!this.querySelector('input:not([type=hidden]):focus, \
-             input:not([type=hidden]):not([type=color]):not(:placeholder-shown)')]\""
+             input:not([type=hidden]):not(:placeholder-shown)')]\""
         ),
         "{roster}"
     );
     for input in roster.split("<input").skip(1) {
         let input = input.split('>').next().unwrap();
         assert!(
-            input.contains("type=\"hidden\"")
-                || input.contains("type=\"color\"")
-                || input.contains("placeholder=\""),
+            input.contains("type=\"hidden\"") || input.contains("placeholder=\""),
             "text input without a placeholder: <input{input}>"
         );
     }
@@ -2189,9 +2187,10 @@ async fn the_roster_sorts_and_sums_up() {
     app.wait_for(&squad, "Night Elf").await;
     app.wait_for(&squad, "Not on the Armory").await;
 
-    // By level unless asked otherwise: characters with a level first, then by name.
+    // By level unless asked otherwise, but characters the Armory doesn't know come first, so
+    // a misspelled one is seen; among them, the same order.
     let (_, page) = app.get(&squad).await;
-    assert_eq!(member_names(&page), ["Aldric", "Bryn", "Zora"], "{page}");
+    assert_eq!(member_names(&page), ["Bryn", "Zora", "Aldric"], "{page}");
     assert!(page.contains("aria-current=\"true\">level<"), "{page}");
     assert!(!page.contains(">added<"), "{page}");
     assert!(
@@ -2199,7 +2198,7 @@ async fn the_roster_sorts_and_sums_up() {
         "{page}"
     );
     let (_, page) = app.get(&format!("{squad}?sort=name")).await;
-    assert_eq!(member_names(&page), ["Aldric", "Bryn", "Zora"]);
+    assert_eq!(member_names(&page), ["Bryn", "Zora", "Aldric"]);
     let (_, page) = app.get(&format!("{squad}?sort=last-played")).await;
     assert!(
         page.contains("aria-current=\"true\">last played<"),
@@ -2210,12 +2209,12 @@ async fn the_roster_sorts_and_sums_up() {
     for old in ["nonsense", "added", "item-level"] {
         let (status, page) = app.get(&format!("{squad}?sort={old}")).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(member_names(&page), ["Aldric", "Bryn", "Zora"]);
+        assert_eq!(member_names(&page), ["Bryn", "Zora", "Aldric"]);
     }
 
     // Filter and sort together: the summary counts what's shown, links keep both.
     let (_, page) = app.get(&format!("{squad}?tag=raid&sort=name")).await;
-    assert_eq!(member_names(&page), ["Aldric", "Zora"]);
+    assert_eq!(member_names(&page), ["Zora", "Aldric"]);
     assert!(page.contains("2 of 3 characters"), "{page}");
     assert!(
         page.contains(&format!("href=\"{squad}?sort=name\"")),
@@ -2242,7 +2241,7 @@ async fn the_roster_sorts_and_sums_up() {
             &[("tags", "alt"), view[0], view[1]],
         )
         .await;
-    assert_eq!(member_names(&roster), ["Aldric", "Zora"]);
+    assert_eq!(member_names(&roster), ["Zora", "Aldric"]);
     assert!(roster.contains("name=\"sort\" value=\"name\""), "{roster}");
 }
 
@@ -2346,6 +2345,13 @@ fn chip<'a>(page: &'a str, label: &str) -> Option<&'a str> {
     Some(&page[start..end])
 }
 
+/// The filter's part for the Armory's tags, folded away under the squad's own.
+fn armory_filters(page: &str) -> &str {
+    page.split_once("<details class=\"more-filters\"")
+        .and_then(|(_, rest)| rest.split_once("</details>"))
+        .map_or("", |(filters, _)| filters)
+}
+
 #[tokio::test]
 async fn armory_data_tags_characters_automatically() {
     let app = app(true).await;
@@ -2354,42 +2360,70 @@ async fn armory_data_tags_characters_automatically() {
     app.add(&squad, "Bryn-Ashvale", "").await;
     let page = app.wait_for(&squad, "Night Elf").await;
 
-    for label in [
-        "Rogue",
-        "Combat",
-        "Night Elf",
-        "Alliance",
-        "Skinning",
-        "Cooking",
+    // The Armory's tags filter the roster, grouped by what they say, apart from typed ones.
+    let filters = armory_filters(&page);
+    for (group, label, key) in [
+        ("Class", "Rogue", "rogue"),
+        ("Spec", "Combat", "combat"),
+        ("Race", "Night Elf", "night%20elf"),
+        ("Faction", "Alliance", "alliance"),
+        ("Profession", "Skinning", "skinning"),
+        ("Profession", "Cooking", "cooking"),
     ] {
-        let chip = chip(&page, label).unwrap_or_else(|| panic!("no {label} chip in {page}"));
-        assert!(chip.starts_with("class=\"chip tag auto"), "{chip}");
+        assert!(filters.contains(&format!("<dt>{group}</dt>")), "{filters}");
+        assert!(
+            filters.contains(&format!("href=\"{squad}?tag={key}\"")),
+            "{label} in {filters}"
+        );
     }
-    assert_eq!(
-        members(&page).matches(">Rogue</a>").count(),
-        1,
-        "typed and automatic shown once"
+    assert!(
+        filters.contains("style=\"--tag: #fff569; --tag-text: #000000\">Rogue<"),
+        "class tags start in the class colour: {filters}"
     );
+    assert!(
+        page.contains(
+            "<summary>From the Armory: class, spec, race, faction and profession</summary>"
+        ),
+        "{page}"
+    );
+    assert!(
+        !filters.contains(">raid<"),
+        "typed tags stay in the first row: {filters}"
+    );
+
+    // On the character, the line already says them: its words filter, and they aren't chips.
+    let members = members(&page);
+    assert!(
+        members.contains(&format!(
+            "<a href=\"{squad}?tag=rogue\" class=\"word class\">Rogue</a>"
+        )),
+        "{members}"
+    );
+    assert!(
+        members.contains(&format!(
+            "<a href=\"{squad}?tag=night%20elf\" class=\"word\">Night Elf</a>"
+        )),
+        "{members}"
+    );
+    assert!(
+        chip(&page, "Rogue").is_none(),
+        "typed and automatic shown once, as the line"
+    );
+    assert!(chip(&page, "Combat").is_none(), "{members}");
     assert!(
         !page.contains("/tags/rogue/delete"),
         "automatic tags can't be removed"
     );
     assert!(page.contains("/tags/raid/delete"), "typed ones can");
-    assert!(
-        chip(&page, "Rogue")
-            .unwrap()
-            .contains("style=\"--tag: #fff569; --tag-text: #000000\""),
-        "class tags start in the class colour: {page}"
-    );
-    assert!(
-        page.contains(&format!("href=\"{squad}?tag=night%20elf\" class=\"chip\"")),
-        "automatic tags are in the filter: {page}"
-    );
 
     let (_, filtered) = app.get(&format!("{squad}?tag=Skinning")).await;
     assert!(
         filtered.contains("Aldric") && !filtered.contains("Bryn"),
         "{filtered}"
+    );
+    assert!(
+        filtered.contains("<details class=\"more-filters\" open>"),
+        "filtering by one opens them: {filtered}"
     );
 }
 
@@ -2423,31 +2457,112 @@ async fn a_tag_keeps_its_first_spelling_across_the_squad() {
 }
 
 #[tokio::test]
+async fn the_roster_shows_levels_gained_this_week() {
+    let app = app(true).await;
+    let squad = app.squad("Raiders").await;
+    app.add(&squad, "Aldric-Thornwood", "").await;
+    let page = app.wait_for(&squad, "Night Elf").await;
+    assert!(
+        !page.contains("class=\"gain\""),
+        "nothing gained yet: {page}"
+    );
+
+    app.fake.level.store(29, Ordering::SeqCst);
+    let id = member_id(&page, 0);
+    app.post(&format!("{squad}/characters/{id}/refresh"), &[])
+        .await;
+    let page = app.wait_for(&squad, "Level 29").await;
+    assert!(
+        page.contains(">+3 levels this week</span>"),
+        "counted from when the squad added it: {page}"
+    );
+}
+
+#[tokio::test]
+async fn adding_a_character_says_so_by_the_form() {
+    let app = app(true).await;
+    let squad = app.squad("Raiders").await;
+    let (_, roster) = app
+        .htmx(
+            &format!("{squad}/characters"),
+            &[("character", "aldric-thornwood"), ("tags", "")],
+        )
+        .await;
+    assert!(
+        roster.contains(
+            "<p class=\"notice\" role=\"status\">Added Aldric Thornwood. Looking them up"
+        ),
+        "{roster}"
+    );
+    let (_, page) = app.get(&squad).await;
+    assert!(
+        !page.contains("class=\"notice\""),
+        "only right after: {page}"
+    );
+}
+
+/// The tag colours part of a squad's settings page.
+fn colours(page: &str) -> &str {
+    page.split_once("<div id=\"tag-colours\"")
+        .and_then(|(_, rest)| {
+            rest.split_once("<h2>Invite link</h2>")
+                .map(|(c, _)| c)
+                .or(Some(rest))
+        })
+        .unwrap_or("")
+}
+
+#[tokio::test]
 async fn picking_and_resetting_tag_colours() {
     let app = app(false).await;
     let squad = app.squad("Raiders").await;
     let other = app.squad("Others").await;
     app.add(&squad, "Aldric-Thornwood", "Raid, Mage").await;
     app.add(&other, "Aldric-Thornwood", "raid").await;
+    let settings = format!("{squad}/settings");
 
-    // Without htmx: a plain post and a redirect back.
+    // Colours are picked on the settings page; the roster links there.
+    let (_, page) = app.get(&squad).await;
+    assert!(
+        page.contains(&format!(
+            "<a href=\"{settings}#tag-colours\" class=\"colours-link\">"
+        )),
+        "{page}"
+    );
+    assert!(
+        !page.contains("type=\"color\""),
+        "not on the roster: {page}"
+    );
+    let (_, page) = app.get(&settings).await;
+    assert!(colours(&page).contains("<h3>Your tags</h3>"), "{page}");
+    assert!(colours(&page).contains(">Set colour<"), "{page}");
+
+    // Without htmx: a plain post and a redirect back to them.
     let r = app
         .post(
             &format!("{squad}/tags/raid/colour"),
-            &[("colour", "#3FC7EB"), ("filter", "raid")],
+            &[("colour", "#3FC7EB")],
         )
         .await;
     assert_eq!(r.status(), StatusCode::SEE_OTHER);
-    assert_eq!(r.headers()[header::LOCATION], format!("{squad}?tag=raid"));
+    assert_eq!(
+        r.headers()[header::LOCATION],
+        format!("{settings}#tag-colours")
+    );
     let (_, page) = app.get(&squad).await;
     let raid = chip(&page, "Raid").unwrap();
     assert!(
         raid.contains("coloured") && raid.contains("--tag: #3fc7eb; --tag-text: #000000"),
         "{raid}"
     );
+    let (_, page) = app.get(&settings).await;
     assert!(
-        page.contains("type=\"color\" name=\"colour\" value=\"#3fc7eb\""),
+        colours(&page).contains("type=\"color\" name=\"colour\" value=\"#3fc7eb\""),
         "{page}"
+    );
+    assert!(
+        colours(&page).contains(">Reset<"),
+        "a picked colour can be reset: {page}"
     );
     assert!(
         !app.get(&other).await.1.contains("#3fc7eb"),
@@ -2456,49 +2571,61 @@ async fn picking_and_resetting_tag_colours() {
 
     // A class tag starts in its class colour, can be changed and goes back on reset.
     let mage = "--tag: #69ccf0";
-    assert!(chip(&page, "Mage").unwrap().contains(mage), "{page}");
-    let (_, roster) = app
-        .htmx(
-            &format!("{squad}/tags/mage/colour"),
-            &[("colour", "#000000")],
-        )
-        .await;
     assert!(
-        chip(&roster, "Mage")
+        chip(&app.get(&squad).await.1, "Mage")
+            .unwrap()
+            .contains(mage)
+    );
+    app.post(
+        &format!("{squad}/tags/mage/colour"),
+        &[("colour", "#000000")],
+    )
+    .await;
+    assert!(
+        chip(&app.get(&squad).await.1, "Mage")
             .unwrap()
             .contains("--tag: #000000; --tag-text: #ffffff")
     );
+    app.post(
+        &format!("{squad}/tags/mage/colour"),
+        &[("colour", "#000000"), ("reset", "1")],
+    )
+    .await;
     assert!(
-        roster.contains("<details class=\"colours\" open>"),
-        "stays open: {roster}"
+        chip(&app.get(&squad).await.1, "Mage")
+            .unwrap()
+            .contains(mage)
     );
-    let (_, roster) = app
-        .htmx(
-            &format!("{squad}/tags/mage/colour"),
-            &[("colour", "#000000"), ("reset", "1")],
-        )
-        .await;
-    assert!(chip(&roster, "Mage").unwrap().contains(mage), "{roster}");
 
     // Resetting a tag that isn't a class leaves it uncoloured.
-    let (_, roster) = app
-        .htmx(&format!("{squad}/tags/raid/colour"), &[("reset", "1")])
+    app.post(&format!("{squad}/tags/raid/colour"), &[("reset", "1")])
         .await;
     assert!(
-        !chip(&roster, "Raid").unwrap().contains("coloured"),
-        "{roster}"
+        !chip(&app.get(&squad).await.1, "Raid")
+            .unwrap()
+            .contains("coloured")
     );
+}
 
-    assert!(
-        roster.contains(">Add colour<"),
-        "uncoloured tags offer to add one: {roster}"
-    );
+#[tokio::test]
+async fn a_bad_tag_colour_is_explained() {
+    let app = app(false).await;
+    let squad = app.squad("Raiders").await;
+    app.add(&squad, "Aldric-Thornwood", "raid").await;
 
-    let (status, roster) = app
+    // A bad colour is explained on the settings page; through htmx, with a 200 to be swapped in.
+    let r = app
+        .post(&format!("{squad}/tags/raid/colour"), &[("colour", "red")])
+        .await;
+    assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, page) = app
         .htmx(&format!("{squad}/tags/raid/colour"), &[("colour", "red")])
         .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(roster.contains("pick a colour like #3fc7eb"), "{roster}");
+    assert!(
+        colours(&page).contains("pick a colour like #3fc7eb"),
+        "{page}"
+    );
     for colour in ["red", "#000000"] {
         let r = app
             .post(&format!("{squad}/tags/%20/colour"), &[("colour", colour)])
@@ -5194,6 +5321,7 @@ async fn only_members_change_a_squad() {
     let settings = format!("{squad}/settings");
     let (_, page) = app.page_as(&owner, &settings).await;
     assert!(page.contains("Rename"), "{page}");
+    assert!(page.contains("<h2>Tag colours</h2>"), "{page}");
     let db = app.db().await;
     let before = squad_state(&db, &squad).await;
 
@@ -6311,14 +6439,18 @@ async fn character_cards_link_to_their_guild() {
     let page = app.wait_for(&squad, "Order of the Lantern").await;
     assert!(
         page.contains(&format!(
-            "<a href=\"/g/eu/{GUILD}\" class=\"guild\">&lt;Order of the Lantern&gt;</a> · Combat 17"
+            "<a href=\"/g/eu/{GUILD}\" class=\"guild\" title=\"Order of the Lantern\">&lt;Order of the Lantern&gt;</a>"
         )),
         "{page}"
     );
     // The front page's made-up characters aren't linked anywhere.
     let (_, front) = app.get("/").await;
     assert!(front.contains("&lt;Lanterns of Ashwood&gt;"), "{front}");
-    assert!(!front.contains("class=\"guild\""), "{front}");
+    assert!(
+        front.contains("<span class=\"guild\" title=\"Lanterns of Ashwood\">"),
+        "on the row, unlinked: {front}"
+    );
+    assert!(!front.contains("href=\"/g/"), "{front}");
 }
 
 #[tokio::test]

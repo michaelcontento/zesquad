@@ -1513,6 +1513,43 @@ pub async fn members(
     Ok(members)
 }
 
+/// The level each of a squad's characters had at `since`, or when the squad added it if
+/// that's later, by character id: from the last summary snapshot before then, else the first
+/// from then on (seconds are coarse: a refresh in the second it was added comes after).
+/// Characters without a level snapshot are left out.
+///
+/// # Errors
+///
+/// On database errors.
+#[tracing::instrument(skip_all)]
+pub async fn levels_since(
+    db: &SqlitePool,
+    squad_id: &str,
+    since: i64,
+) -> anyhow::Result<HashMap<i64, u64>> {
+    let rows: Vec<(i64, Option<i64>)> = sqlx::query_as(
+        "SELECT c.id, COALESCE(
+             (SELECT json_extract(s.body, '$.level') FROM armory_snapshots s
+              WHERE s.region = c.region AND s.char_key = c.char_key AND s.endpoint = ?2
+                AND s.fetched_at < max(?3, c.added_at)
+              ORDER BY s.id DESC LIMIT 1),
+             (SELECT json_extract(s.body, '$.level') FROM armory_snapshots s
+              WHERE s.region = c.region AND s.char_key = c.char_key AND s.endpoint = ?2
+                AND s.fetched_at >= max(?3, c.added_at)
+              ORDER BY s.id LIMIT 1))
+         FROM characters c WHERE c.squad_id = ?1",
+    )
+    .bind(squad_id)
+    .bind(Endpoint::Summary.as_str())
+    .bind(since)
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(id, level)| Some((id, u64::try_from(level?).ok()?)))
+        .collect())
+}
+
 /// Reads and parses one character's stored Armory documents.
 async fn load_armory(db: &SqlitePool, region: &str, key: &str) -> anyhow::Result<Armory> {
     let rows: Vec<(String, String)> = sqlx::query_as(

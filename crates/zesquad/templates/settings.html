@@ -21,6 +21,35 @@
   </form>
   {%- endif %}
 
+  {%- if let Some(roster) = colours %}
+  <div id="tag-colours" class="tag-colours">
+  <h2>Tag colours</h2>
+  {%- if roster.tags.is_empty() %}
+  <p class="hint">Tags get colours once characters have some.</p>
+  {%- else %}
+  <p class="hint">Chips and filters show tags in these colours. Class tags start in the game's class colours.</p>
+  {% if let Some(error) = colour_error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  {%- let typed = roster.typed_tags() %}
+  {%- if !typed.is_empty() %}
+  <h3>Your tags</h3>
+  <ul class="plain colour-list">
+    {%- for t in typed %}
+    {% include "colour_row.html" %}
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+  {%- for (label, tags) in roster.auto_groups() %}
+  <h3>{{ label }}</h3>
+  <ul class="plain colour-list">
+    {%- for t in tags %}
+    {% include "colour_row.html" %}
+    {%- endfor %}
+  </ul>
+  {%- endfor %}
+  {%- endif %}
+  </div>
+  {%- endif %}
+
   {%- if let Some(invite) = invite %}
   <h2>Invite link</h2>
   <p class="share-label">Anyone with this link can join and edit</p>

@@ -335,8 +335,22 @@ by tag after loading the squad.
 A typed tag's key the squad already has keeps the spelling it was first given there: adding
 `TANK` where there's a `tank` adds `tank` (`db::insert_tag`). Other squads keep their own.
 
+On the roster, a character's row shows only its typed tags; the automatic ones are the words
+of its line (race, class, faction), which link to the roster filtered by them. The filter shows
+the typed tags first and folds the automatic ones away below them, grouped by what they say
+(class, spec, race, faction, profession: `tags::TagGroup`), open while filtering by one.
+
 The roster can be sorted (`?sort=` level, name or last played; `zesquad_core::roster`) after
-filtering: numbers highest first, characters without one last, ties by name. Level is the
+filtering: numbers highest first, characters without one last, ties by name. Characters the
+Armory hasn't answered for (pending, not found, failed before ever answering) come before the
+rest, in that order among themselves, so a new or misspelled one is in sight; adding one says
+so by the form, through htmx.
+
+Each row says how many levels the character gained in the last week (`web::CHANGES_DAYS`),
+counted from the last summary snapshot before then, or the first after the squad added it if
+that's later (`db::levels_since`). Gear and profession ranks are on the character's page:
+working them out reads every equipment snapshot, too much for a roster polled every 3
+seconds. Level is the
 default. Item levels aren't sorted by or shown at all: the Armory stopped giving them, and
 the ones from older profiles would be stale (see `battlenet-api.md`). A line above it counts
 the members shown, how many share the highest level, and the factions. Every roster form posts the filter and sort it came
@@ -344,7 +358,10 @@ from, so the page comes back the same.
 
 A tag's colour is the one picked for it in the squad, else its default: class tags default to
 the classic client's class colours (`RAID_CLASS_COLORS`), others to none. Chip text is black or
-white, whichever contrasts more with the colour (WCAG relative luminance).
+white, whichever contrasts more with the colour (WCAG relative luminance). Colours are picked
+on the squad's settings page, grouped like the filter (typed tags, then the automatic ones by
+group), for whoever may edit the squad; the roster links there. A colour posted comes back to
+them, `#tag-colours`; htmx follows that and swaps just that part in.
 
 ## Web
 
@@ -510,8 +527,8 @@ else gets the roster read-only (`editable: false`), polling included.
 
 The squad page itself is the name, the view link and the roster. Everything else lives on
 `/s/<id>/settings`, linked from the squad's heading for whoever has something there (members,
-and anyone with an open squad): the name, the invite link, who can see it, the members, Discord
-and deleting it, each shown only to whoever may use it. Anyone else gets a 403 there. Changes
+and anyone with an open squad): the name, tag colours, the invite link, who can see it, the
+members, Discord and deleting it, each shown only to whoever may use it. Anyone else gets a 403 there. Changes
 made on it come back to it.
 
 Members see the squad's invite link, `/join/<invite token>`, on its settings page, and can pass

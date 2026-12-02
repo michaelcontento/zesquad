@@ -32,7 +32,7 @@ use zesquad_core::refresh::Status;
 use zesquad_core::roster::{self as order, Sort};
 use zesquad_core::sales;
 use zesquad_core::sparkline::{Sparkline, sparkline};
-use zesquad_core::tags::{self, CharacterTag, Colour};
+use zesquad_core::tags::{self, CharacterTag, Colour, TagGroup};
 use zesquad_core::time_of_day::{self, Zone};
 use zesquad_core::{CharacterName, Region, SquadName, Tag, parse_tags};
 
@@ -482,6 +482,10 @@ pub struct MemberView {
     pub guild_link: Option<String>,
     /// The character's page on Blizzard's Armory, once the Armory has answered for it.
     pub armory_link: Option<String>,
+    /// Its automatic tags' keys, with what each says about it.
+    pub groups: Vec<(String, TagGroup)>,
+    /// Levels gained over the last week (see [`CHANGES_DAYS`]), when any.
+    pub level_gain: Option<u64>,
 }
 
 impl MemberView {
@@ -489,7 +493,12 @@ impl MemberView {
     /// guilds unlinked.
     fn new(m: db::Member, now: i64, colours: &Colours, region: Option<Region>) -> Self {
         let profile = m.armory.profile;
-        let tags = tags::merge(tags::auto_tags(&profile), m.tags)
+        let auto = tags::auto_tag_groups(&profile);
+        let groups = auto
+            .iter()
+            .map(|(group, tag)| (tag.key().to_owned(), *group))
+            .collect();
+        let tags = tags::merge(auto.into_iter().map(|(_, tag)| tag).collect(), m.tags)
             .into_iter()
             .map(|tag| Chip {
                 paint: colours.of(&tag.key),
@@ -518,8 +527,33 @@ impl MemberView {
             surname,
             profile,
             tags,
+            groups,
+            level_gain: None,
             status: m.status,
         }
+    }
+
+    /// The tags people typed; the automatic ones are the line above them.
+    #[must_use]
+    pub fn typed_tags(&self) -> Vec<&Chip> {
+        self.tags.iter().filter(|c| !c.tag.auto).collect()
+    }
+
+    /// The tag key of a word on the info line (class, race, faction), to filter by it: only
+    /// when the character has that automatic tag.
+    #[must_use]
+    pub fn auto_key(&self, word: &str) -> Option<&str> {
+        let tag = Tag::new(word).ok()??;
+        self.groups
+            .iter()
+            .find(|(key, _)| key == tag.key())
+            .map(|(key, _)| key.as_str())
+    }
+
+    /// Not resolved yet, or never will be: no Armory data to show.
+    #[must_use]
+    pub fn unresolved(&self) -> bool {
+        !self.has_profile && self.status != Status::Found
     }
 
     /// What the roster sorts this character by; `added` is its place in the squad.
@@ -533,7 +567,7 @@ impl MemberView {
         }
     }
 
-    /// Talents, tree by tree; empty without any. The guild goes in front of it, as a link.
+    /// Talents, tree by tree; empty without any.
     #[must_use]
     pub fn details_line(&self) -> String {
         self.profile
@@ -595,6 +629,8 @@ pub struct SquadTag {
     pub paint: Paint,
     /// Someone picked the colour (it isn't the default).
     pub picked: bool,
+    /// What it says about a character, for automatic tags; `None` for typed ones.
+    pub group: Option<TagGroup>,
 }
 
 /// The squad's picked tag colours, falling back to the defaults.
@@ -621,6 +657,9 @@ fn ago(secs: i64) -> String {
     };
     format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" })
 }
+
+/// How far back a roster row's "this week" changes look, in days.
+pub const CHANGES_DAYS: i64 = 7;
 
 /// The roster section: add form, tag filter and members. Its own template so htmx can swap it.
 pub struct Roster {
@@ -707,6 +746,62 @@ impl Roster {
     #[must_use]
     pub fn is_filter(&self, key: &str) -> bool {
         self.filter.as_deref() == Some(key)
+    }
+
+    /// The roster filtered by a word on a character's info line (class, race, faction), when
+    /// characters are linked and the word is one of its automatic tags.
+    #[must_use]
+    pub fn word_link(&self, m: &MemberView, word: &str) -> Option<String> {
+        self.linked
+            .then(|| m.auto_key(word))
+            .flatten()
+            .map(|key| self.tag_link(key))
+    }
+
+    /// The tags people typed, for the filter's first row.
+    #[must_use]
+    pub fn typed_tags(&self) -> Vec<&SquadTag> {
+        self.tags.iter().filter(|t| t.group.is_none()).collect()
+    }
+
+    /// The automatic tags, group by group, leaving out empty groups.
+    #[must_use]
+    pub fn auto_groups(&self) -> Vec<(&'static str, Vec<&SquadTag>)> {
+        TagGroup::ALL
+            .into_iter()
+            .map(|group| {
+                let tags: Vec<&SquadTag> = self
+                    .tags
+                    .iter()
+                    .filter(|t| t.group == Some(group))
+                    .collect();
+                (group.label(), tags)
+            })
+            .filter(|(_, tags)| !tags.is_empty())
+            .collect()
+    }
+
+    /// "class, race and faction": the automatic tags' groups, for the line that opens them.
+    #[must_use]
+    pub fn auto_groups_label(&self) -> String {
+        let names: Vec<String> = self
+            .auto_groups()
+            .iter()
+            .map(|(label, _)| label.to_lowercase())
+            .collect();
+        match names.split_last() {
+            None => String::new(),
+            Some((last, [])) => last.clone(),
+            Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        }
+    }
+
+    /// The filter is on an automatic tag, so its group is opened.
+    #[must_use]
+    pub fn filtering_by_auto(&self) -> bool {
+        self.tags
+            .iter()
+            .any(|t| t.group.is_some() && self.is_filter(&t.key))
     }
 }
 
@@ -817,8 +912,8 @@ fn has_settings(access: &SquadAccess) -> bool {
     access.allows(Action::Configure) || access.allows(Action::SeeMembers)
 }
 
-/// A squad's settings, apart from its roster: name, invite link, who can see it, members,
-/// Discord, deleting it. Each part shows only to whoever may use it.
+/// A squad's settings, apart from its roster: name, tag colours, invite link, who can see it,
+/// members, Discord, deleting it. Each part shows only to whoever may use it.
 #[derive(Template, WebTemplate)]
 #[template(path = "settings.html")]
 struct SettingsPage {
@@ -830,6 +925,10 @@ struct SettingsPage {
     members: Vec<MemberRow>,
     /// Why the Discord webhook someone pasted wasn't kept.
     discord_error: Option<String>,
+    /// The squad's tags, for picking their colours; only for whoever may edit it.
+    colours: Option<Roster>,
+    /// Why the colour someone picked wasn't kept.
+    colour_error: Option<String>,
 }
 
 impl SettingsPage {
@@ -857,12 +956,19 @@ impl SettingsPage {
             .as_deref()
             .filter(|_| access.allows(Action::SeeMembers))
             .map(|token| nav.link(&join_path(token)));
+        let colours = if access.allows(Action::Edit) {
+            Some(build_roster(state, &access, None, Sort::default(), Outcome::default()).await?)
+        } else {
+            None
+        };
         Ok(Self {
             invite,
             members,
             nav,
             access,
             discord_error: None,
+            colours,
+            colour_error: None,
         })
     }
 
@@ -1529,10 +1635,21 @@ async fn build_roster(
     let now = db::now();
     let region = state.armory_enabled.then_some(access.squad.region);
     let colours = Colours(db::tag_colours(&state.db, squad_id).await?);
+    let levels_then = db::levels_since(&state.db, squad_id, now - CHANGES_DAYS * 86_400).await?;
     let mut members: Vec<MemberView> = db::members(&state.db, &state.armory_cache, squad_id)
         .await?
         .into_iter()
-        .map(|m| MemberView::new(m, now, &colours, region))
+        .map(|m| {
+            let then = levels_then.get(&m.id).copied();
+            let mut view = MemberView::new(m, now, &colours, region);
+            view.level_gain = view
+                .profile
+                .level
+                .zip(then)
+                .map(|(now, then)| now.saturating_sub(then))
+                .filter(|gain| *gain > 0);
+            view
+        })
         .collect();
     // Every tag in the squad, alphabetically, spelled the way it first appears.
     let mut labels = std::collections::BTreeMap::new();
@@ -1541,11 +1658,18 @@ async fn build_roster(
             .entry(chip.tag.key.clone())
             .or_insert_with(|| chip.tag.label.clone());
     }
+    // A key is automatic if any character has it automatically.
+    let groups: std::collections::HashMap<&str, TagGroup> = members
+        .iter()
+        .flat_map(|m| &m.groups)
+        .map(|(key, group)| (key.as_str(), *group))
+        .collect();
     let tags = labels
         .into_iter()
         .map(|(key, label)| SquadTag {
             paint: colours.of(&key),
             picked: colours.0.contains_key(&key),
+            group: groups.get(key.as_str()).copied(),
             label,
             key,
         })
@@ -1561,6 +1685,8 @@ async fn build_roster(
         .map(|(added, m)| (m.sort_entry(added), m))
         .collect();
     entries.sort_by(|(a, _), (b, _)| sort.compare(a, b));
+    // Characters the Armory hasn't answered for come first, so a new or mistyped one is seen.
+    entries.sort_by_key(|(_, m)| !m.unresolved());
     let members: Vec<MemberView> = entries.into_iter().map(|(_, m)| m).collect();
     Ok(Roster {
         squad_id: squad_id.to_owned(),
@@ -1645,10 +1771,10 @@ async fn rename(
 #[derive(Default)]
 pub struct Outcome {
     pub error: Option<String>,
+    /// The character just added, to say so by the form.
+    pub added: Option<String>,
     pub character_input: String,
     pub tags_input: String,
-    /// Keep the tag colours open after picking one.
-    pub colours_open: bool,
 }
 
 impl Outcome {
@@ -1920,7 +2046,14 @@ async fn add_character(
         Err(error) => Some(error),
     };
     let outcome = match error {
-        None => Outcome::default(),
+        None => Outcome {
+            added: form
+                .character
+                .parse::<CharacterName>()
+                .ok()
+                .map(|c| format!("{} {}", c.name(), c.surname())),
+            ..Outcome::default()
+        },
         Some(error) => Outcome {
             error: Some(error),
             character_input: form.character,
@@ -2001,8 +2134,6 @@ struct ColourForm {
     /// Set by the reset button: back to the default colour.
     #[serde(default)]
     reset: Option<String>,
-    #[serde(flatten)]
-    view: ViewForm,
 }
 
 async fn set_colour(
@@ -2021,26 +2152,31 @@ async fn set_colour(
             .map(Some)
             .map_err(|e| e.to_string())
     };
-    let outcome = match (Tag::new(&path.tag).map_err(|e| e.to_string()), colour) {
+    let error = match (Tag::new(&path.tag).map_err(|e| e.to_string()), colour) {
         (Ok(None), _) => return Err(AppError::NotFound),
         (Ok(Some(tag)), Ok(colour)) => {
             db::set_tag_colour(&state.db, &squad.id, &tag, colour.as_ref()).await?;
-            Outcome::default()
+            None
         }
-        (Err(e), _) | (_, Err(e)) => Outcome::error(e),
+        (Err(e), _) | (_, Err(e)) => Some(e),
     };
-    respond(
-        &state,
-        htmx,
-        &nav,
-        access,
-        &form.view,
-        Outcome {
-            colours_open: true,
-            ..outcome
-        },
-    )
-    .await
+    // Back to the colours on the settings page; htmx follows the redirect and swaps them in.
+    let Some(error) = error else {
+        return Ok(
+            Redirect::to(&format!("{}#tag-colours", settings_path(&squad.id))).into_response(),
+        );
+    };
+    let page = SettingsPage {
+        colour_error: Some(error),
+        ..SettingsPage::new(&state, nav, access).await?
+    };
+    // htmx swaps only successful responses in.
+    let status = if htmx.0 {
+        StatusCode::OK
+    } else {
+        StatusCode::UNPROCESSABLE_ENTITY
+    };
+    Ok((status, page).into_response())
 }
 
 async fn remove_character(
