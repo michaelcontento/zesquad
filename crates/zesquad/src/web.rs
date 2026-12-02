@@ -12,6 +12,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{AppendHeaders, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use futures_util::{StreamExt as _, TryStreamExt as _};
 use serde::Deserialize;
 use sqlx::SqlitePool;
 use tokio::sync::Notify;
@@ -2506,12 +2507,15 @@ async fn auctions_page(
         )
     };
     let ids: Vec<u32> = found.iter().map(|f| f.id).collect();
-    // Every house's queries at once, each on its own connection: one after another they
-    // added up to most of the page's time.
+    // Houses' queries side by side, each on its own connection: one after another they added
+    // up to most of the page's time. A few houses at a time, in order, so one page load leaves
+    // connections for the sync's writes and other pages.
     let (prices, item_counts) = tokio::try_join!(
-        futures_util::future::try_join_all(
+        futures_util::stream::iter(
             auctions::followed().map(|house| house_prices(&state.db, house, &ids, since)),
-        ),
+        )
+        .buffered(HOUSES_AT_ONCE)
+        .try_collect::<Vec<_>>(),
         db::item_counts(&state.db),
     )?;
     let houses: Vec<HouseView> = prices
@@ -2602,6 +2606,10 @@ fn region_prices(
     }
     regions
 }
+
+/// How many houses the auctions page queries at once, each with three queries side by side:
+/// twelve connections at most, of the pool's ten by default, so some wait rather than all.
+const HOUSES_AT_ONCE: usize = 4;
 
 /// What the auctions page shows of one house: how collecting is going, and the prices and
 /// sales of the items searched for since `since`.
