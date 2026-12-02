@@ -2,6 +2,12 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.12.02
+
+### Features
+
+- **web**: Open a character's looks bigger, and step through them ([51a4257](https://github.com/tinnet/zesquad/commit/51a4257190c4ad9f8a84e36e95a85228072439fa))
+
 ## 2026.12.02.1
 
 ### Features
